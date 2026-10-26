@@ -92,6 +92,7 @@ cargo collate # project hygiene checks (must pass before committing)
 cargo clippy --fix --allow-dirty --all-targets --all-features && cargo fmt
 cargo test    # all tests must pass before committing
 cargo bench   # benchmarks
+cargo install --path . --force # rebuild the binary
 ```
 
 ### Hard rules
