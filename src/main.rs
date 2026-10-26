@@ -57,6 +57,7 @@ use {
         naming::{collision::duplicate_stems, grouping::generic_dirs},
         sync::{hits::std_sync_hits, thread_hits::thread_unsafe_hits},
         tracing::unstructured_tracing_hits,
+        tracing_harness::test_tracing_hits,
         underscore::underscore_idents,
     },
     rules_ui::{
@@ -202,6 +203,12 @@ fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Unstructured tracing; use fields for structured data, never interpolated strings.",
         &unstructured_tracing_hits(files),
+    );
+    fail |= show(
+        output,
+        "Tracing in test functions; move logging into non-test helpers, or delete markers that \
+         anyhow already covers.",
+        &test_tracing_hits(files),
     );
     fail |= show(
         output,
