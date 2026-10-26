@@ -76,7 +76,7 @@ workspace scope is the shared git toplevel.
 | `unnecessary_errors` | Unnecessary Errors sections; non-Result items and private test items never require them. Complements `clippy::missing_errors_doc`. |
 | `unnecessary_must_use` | Unnecessary `must_use` attributes; private, unit, mut-arg, or forwarding items never require them. Complements `clippy::must_use_candidate` / `clippy::return_self_not_must_use`. |
 | `unnecessary_panics` | Unnecessary Panics sections; pure items and private test items never require them. Complements `clippy::missing_panics_doc`. |
-| `unnecessary_test_docs` | Comments on private test-module functions; shared pub helpers stay documented. |
+| `unnecessary_test_docs` | Comments on private test-module items; shared pub helpers stay documented. |
 | `unnecessary_types` | Unnecessary type definitions; aliases removable warning-free at every use site never require them. Complements `clippy::type_complexity`. |
 | `unstructured_tracing` | Unstructured tracing; use fields for structured data, never interpolated strings. |
 | `ui_file_hits` | Declarative UI/CSS files or string-literal references; build widgets programmatically with `css_classes` instead. |

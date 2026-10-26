@@ -73,7 +73,7 @@ pub fn check_doc_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "Comments on private test-module functions; shared pub helpers stay documented.",
+        "Comments on private test-module items; shared pub helpers stay documented.",
         &unnecessary_test_docs(files),
     );
     fail |= show(

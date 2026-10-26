@@ -1,7 +1,7 @@
-//! Comments attached to functions inside test modules.
+//! Comments attached to items inside test modules.
 //!
 //! Private tests stay undocumented; any comment directly above a private
-//! function inside a `#[cfg(test)]` module is flagged, whether or not it
+//! item inside a `#[cfg(test)]` module is flagged, whether or not it
 //! carries `#[test]`. Explicitly `pub` helpers are shared across test
 //! modules, so their docs serve an inter-module contract and stay allowed.
 
@@ -49,7 +49,7 @@ pub fn attached_above(lines: &[String], idx: usize) -> Vec<(usize, &String)> {
     out
 }
 
-/// Comment line numbers directly attached above the `fn` at `idx`.
+/// Comment line numbers directly attached above the item at `idx`.
 fn comments_above(lines: &[String], idx: usize) -> Vec<usize> {
     attached_above(lines, idx)
         .into_iter()
@@ -65,7 +65,31 @@ fn comment_hit(file: &SourceFile, j: usize) -> Option<String> {
         .map(|line| format!("{}:{}:{line}", file.path, j.saturating_add(1)))
 }
 
-/// Comments attached to private functions inside test modules.
+/// True if blanked `code` declares a private named item.
+///
+/// # Arguments
+///
+/// * `code` - String-stripped, comment-cut line under inspection.
+///
+/// # Returns
+///
+/// * `bool` - True for private `fn`, `struct`, `enum`, `const`, `static`, `type`, `trait`, `impl`,
+///   or `mod` declarations.
+fn declares_private_item(code: &str) -> bool {
+    if has_word(code, "pub") {
+        return false;
+    }
+    if declared_fn_name(code).is_some() {
+        return true;
+    }
+    [
+        "struct", "enum", "const", "static", "type", "trait", "impl", "mod",
+    ]
+    .iter()
+    .any(|kw| has_word(code, kw))
+}
+
+/// Comments attached to private items inside test modules.
 ///
 /// Private tests stay undocumented; explicitly `pub` helpers are shared
 /// across test modules and keep their docs. Classification runs on blanked
@@ -78,9 +102,7 @@ pub fn unnecessary_test_docs(files: &[SourceFile]) -> Vec<String> {
             let ranges = test_ranges(&file.lines, stray_gap);
             indexed_lines(file)
                 .filter(|(idx, (_, code))| {
-                    in_ranges(&ranges, *idx)
-                        && declared_fn_name(&code_of(code)).is_some()
-                        && !has_word(&code_of(code), "pub")
+                    in_ranges(&ranges, *idx) && declares_private_item(&code_of(code))
                 })
                 .flat_map(|(idx, _)| {
                     comments_above(&file.stripped, idx)
@@ -204,6 +226,57 @@ mod tests {
         assert!(
             unnecessary_test_docs(&files).is_empty(),
             "outside code and non-attached stays silent"
+        );
+    }
+
+    #[test]
+    fn private_item_docs_flagged() {
+        let files = vec![test_file(
+            "src/a.rs",
+            &[
+                "#[cfg(test)]",
+                "mod tests {",
+                "/// A struct.",
+                "struct Shape;",
+                "/// An enum.",
+                "enum Kind { A }",
+                "/// A const.",
+                "const LIMIT: usize = 1;",
+                "/// A static.",
+                "static FLAG: bool = true;",
+                "/// An alias.",
+                "type Alias = usize;",
+                "/// A trait.",
+                "trait Helper {}",
+                "/// An impl.",
+                "impl Helper for usize {}",
+                "/// A module.",
+                "mod inner {}",
+                "}",
+            ],
+        )];
+        assert_eq!(unnecessary_test_docs(&files).len(), 8, "item docs flag");
+    }
+
+    #[test]
+    fn pub_item_docs_silent() {
+        let files = vec![test_file(
+            "src/a.rs",
+            &[
+                "#[cfg(test)]",
+                "mod tests {",
+                "/// A struct.",
+                "pub struct Shape;",
+                "/// A const.",
+                "pub const LIMIT: usize = 1;",
+                "/// A module.",
+                "pub mod inner {}",
+                "}",
+            ],
+        )];
+        assert!(
+            unnecessary_test_docs(&files).is_empty(),
+            "shared pub items stay silent"
         );
     }
 }
