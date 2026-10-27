@@ -81,6 +81,7 @@ workspace scope is the shared git toplevel.
 | `unnecessary_num_traits` | Unnecessary `num_traits` conversions; `to_f64`/`to_f32` and float-target `NumCast::from` never require them, use `f64::from` or `f32::from` instead. |
 | `unnecessary_panics` | Unnecessary Panics sections; pure items and private test items never require them. Complements `clippy::missing_panics_doc`. |
 | `unnecessary_test_docs` | Comments on private test-module items; shared pub helpers stay documented. |
+| `unnecessary_test_mod_docs` | Unnecessary docs on private test modules; keep mod tests undocumented. |
 | `unnecessary_types` | Unnecessary type definitions; aliases removable warning-free at every use site never require them. Complements `clippy::type_complexity`. |
 | `unstructured_tracing` | Unstructured tracing; use fields for structured data, never interpolated strings. |
 | `ui_file_hits` | Declarative UI/CSS files or string-literal references; build widgets programmatically with `css_classes` instead. |

@@ -42,7 +42,8 @@ fn both_open_idx(code: &str, idx: usize, off: usize) -> Option<usize> {
 ///
 /// Same-line `{` wins; otherwise up to three following lines resolve like
 /// `kind_from_following`, skipping blanks and attribute-only lines.
-fn body_open_idx(lines: &[String], idx: usize, rest: &str) -> Option<usize> {
+#[must_use]
+pub fn body_open_idx(lines: &[String], idx: usize, rest: &str) -> Option<usize> {
     if rest.contains('{') {
         return Some(idx);
     }
@@ -98,7 +99,8 @@ fn same_line_blocks(file: &SourceFile, open: usize) -> bool {
 /// Only blank lines sit between the opener and the doc; any code, attribute,
 /// or other comment ends the search with no hit. Block-comment markers stay
 /// silent like the missing-docs driver.
-fn leading_doc_idx(file: &SourceFile, open: usize) -> Option<usize> {
+#[must_use]
+pub fn leading_doc_idx(file: &SourceFile, open: usize) -> Option<usize> {
     if same_line_docs(file, open) {
         return Some(open);
     }

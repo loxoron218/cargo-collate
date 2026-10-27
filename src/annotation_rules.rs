@@ -12,7 +12,9 @@ use crate::{
         pub_mod_inner::pub_mod_inner_docs,
         sections::{unnecessary_errors, unnecessary_panics},
     },
-    rules_harness::suite_comments::unnecessary_test_docs,
+    rules_harness::{
+        suite_comments::unnecessary_test_docs, suite_mod_inner::unnecessary_test_mod_docs,
+    },
     rules_typedef::unnecessary_types,
     scan::SourceFile,
 };
@@ -75,6 +77,11 @@ pub fn check_doc_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Comments on private test-module items; shared pub helpers stay documented.",
         &unnecessary_test_docs(files),
+    );
+    fail |= show(
+        output,
+        "Unnecessary docs on private test modules; keep mod tests undocumented.",
+        &unnecessary_test_mod_docs(files),
     );
     fail |= show(
         output,

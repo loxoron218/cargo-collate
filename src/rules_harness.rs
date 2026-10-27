@@ -8,6 +8,7 @@ pub mod parent_gate;
 pub mod range;
 pub mod stray_comment;
 pub mod suite_comments;
+pub mod suite_mod_inner;
 pub mod suite_order;
 
 #[cfg(test)]
