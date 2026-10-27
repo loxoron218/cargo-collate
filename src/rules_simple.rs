@@ -5,6 +5,7 @@
 //! dependencies, hygiene, layout, manifests, naming, sync, tracing, test
 //! tracing, and underscore identifiers.
 
+pub mod allowed_duplicates;
 pub mod cfg_harness;
 pub mod comment_lines;
 pub mod dependencies;

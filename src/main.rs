@@ -44,6 +44,7 @@ use {
     rules_paths::{enum_variants, prelude::prelude_groups, qualified_paths},
     rules_self_import::self_imports,
     rules_simple::{
+        allowed_duplicates::unnecessary_allowed_duplicates,
         comment_lines::line_comments,
         dependencies::default_features_hits,
         expect::expect_hits,
@@ -66,8 +67,8 @@ use {
         ui_files::ui_file_hits,
     },
     scan::{
-        SourceFile, discover_roots, have, load_files, load_manifests, rg_files, rg_manifests,
-        rg_search, rg_ui_files,
+        SourceFile, discover_roots, have, load_files, load_manifests, rg_clippy_toml, rg_files,
+        rg_locks, rg_manifests, rg_search, rg_ui_files,
     },
 };
 
@@ -280,6 +281,16 @@ fn check_layout_rules(output: &mut String, dirs: &[String], files: &[SourceFile]
         "Crate dependencies without default-features = false; add default-features = false with \
          only required features.",
         &default_features_hits(&load_manifests(&rg_manifests(dirs))),
+    );
+
+    fail |= show(
+        output,
+        "Stale allowed-duplicate-crates entries with fewer than two versions in Cargo.lock; \
+         remove the allow entry.",
+        &unnecessary_allowed_duplicates(
+            &load_manifests(&rg_clippy_toml(dirs)),
+            &load_manifests(&rg_locks(dirs)),
+        ),
     );
 
     let (clones, clone_fail) = clone_check(dirs);

@@ -257,6 +257,18 @@ pub fn rg_manifests(dirs: &[String]) -> Vec<String> {
     rg_listed("Cargo.toml", dirs)
 }
 
+/// `rg` clippy-config listing for `dirs`.
+#[must_use]
+pub fn rg_clippy_toml(dirs: &[String]) -> Vec<String> {
+    rg_listed("clippy.toml", dirs)
+}
+
+/// `rg` lockfile listing for `dirs`.
+#[must_use]
+pub fn rg_locks(dirs: &[String]) -> Vec<String> {
+    rg_listed("Cargo.lock", dirs)
+}
+
 /// Paths with their readable contents, skipping unreadable files.
 fn texts_of(paths: &[String]) -> Vec<(String, String)> {
     paths

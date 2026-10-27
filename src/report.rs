@@ -169,7 +169,9 @@ mod tests {
                         pair.1.as_str(),
                         "cfg_test_files"
                             | "load_manifests"
+                            | "rg_clippy_toml"
                             | "rg_files"
+                            | "rg_locks"
                             | "rg_manifests"
                             | "rg_search"
                             | "rg_ui_files"

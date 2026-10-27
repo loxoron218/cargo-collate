@@ -64,6 +64,7 @@ workspace scope is the shared git toplevel.
 | `scoped_pub_hits` | Scoped pub visibility; keep visibility explicit and consistent. |
 | `split_mod_doc_hits` | Split module docs; keep `//!` blocks contiguous with `//!` separators, never empty lines. |
 | `self_imports` | Use imports resolving into the file own module; refer to own items directly instead. |
+| `unnecessary_allowed_duplicates` | Stale allowed-duplicate-crates entries with fewer than two versions in Cargo.lock; remove the allow entry. |
 | `std_sync_hits` | Std Mutex/RwLock/Condvar; use parking_lot::Mutex/RwLock/Condvar instead. |
 | `stray_mod_rs` | Nested indexes that are not target roots; use parent indexes instead. |
 | `stray_test_comments` | Stray comments inside cfg-test modules with docs exempt. |
