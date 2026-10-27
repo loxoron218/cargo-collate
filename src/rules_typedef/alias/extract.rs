@@ -308,6 +308,12 @@ mod tests {
         },
     };
 
+    fn site_of(raw: &str, name: &str) -> Option<String> {
+        let lines = vec![raw.to_owned()];
+        let pos = word_offsets(&code_of(raw), name).first().copied()?;
+        enclosing_type(&lines, 0, pos)
+    }
+
     #[test]
     fn word_offsets_respect_boundaries() {
         assert_eq!(word_offsets("use Foo; let x: Foo;", "Foo"), vec![4, 16]);
@@ -319,12 +325,6 @@ mod tests {
             word_offsets("let x = MyFoo;", "Foo").is_empty(),
             "leading ident chars stay silent"
         );
-    }
-
-    fn site_of(raw: &str, name: &str) -> Option<String> {
-        let lines = vec![raw.to_owned()];
-        let pos = word_offsets(&code_of(raw), name).first().copied()?;
-        enclosing_type(&lines, 0, pos)
     }
 
     #[test]

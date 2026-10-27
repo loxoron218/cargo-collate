@@ -8,6 +8,7 @@ pub mod parent_gate;
 pub mod range;
 pub mod stray_comment;
 pub mod suite_comments;
+pub mod suite_order;
 
 #[cfg(test)]
 mod checks;
@@ -20,6 +21,7 @@ use crate::{
         order::module_order,
         parent_gate::ungated_test_modules,
         stray_comment::stray_test_comments,
+        suite_order::test_helper_order,
     },
     rules_simple::cfg_harness::{cfg_test_files, multi_cfg_files},
     scan::{SourceFile, load_files},
@@ -34,6 +36,12 @@ pub fn check_test_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Stray comments inside cfg-test modules with docs exempt.",
         &stray_test_comments(&test_sources),
+    );
+    fail |= show(
+        output,
+        "Helper functions inside mod tests must come before #[test] functions.",
+        &test_helper_order(&te
+            st_sources),
     );
     fail |= show(
         output,
