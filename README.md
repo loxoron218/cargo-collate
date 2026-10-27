@@ -38,6 +38,7 @@ workspace scope is the shared git toplevel.
 | `expect_hits` | Expect attributes; fix lints instead of suppressing them. |
 | `first_occurrence_alias` | Import alias on first occurrence; keep the first import plain and alias subsequent colliding imports instead. |
 | `generic_dirs` | Generic module directories and file names across `src/`, `tests/`, `benches/`; group by capability/domain instead. |
+| `inconsistent_aliases` | Inconsistent aliases for the same import; keep one alias per path across files. |
 | `inner_test_gates` | Inner cfg-test gates; use cfg(test) mod tests instead. |
 | `let_underscore` | Let-underscore discards; handle values explicitly instead of discarding them. |
 | `line_comments` | Remove all line comments. |

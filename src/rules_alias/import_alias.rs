@@ -131,6 +131,36 @@ const PRELUDE: &[&str] = &[
     "writeln",
 ];
 
+/// Alias slot for one expanded import.
+#[derive(Debug)]
+pub enum AliasSlot {
+    /// Anonymous, empty, or malformed alias binding nothing.
+    Skip,
+    /// Plain import without `as`.
+    Plain,
+    /// Usable alias name.
+    Aliased(String),
+}
+
+/// Path part, original name, and alias slot for one expanded import.
+///
+/// Glob origins stay skipped since their aliases obey other rules;
+/// `thiserror::Error` stays included so its dedicated lint keeps
+/// ownership of the skip decision. Prelude origins stay included: a forced
+/// alias still spells its name freely, so consistency applies to it.
+#[must_use]
+pub fn resolved_import(expanded: &str) -> Option<(String, String, AliasSlot)> {
+    let (path_part, alias_opt) = split_alias(expanded);
+    let orig = original_name(&path_part)?;
+    let Some(alias_raw) = alias_opt else {
+        return Some((path_part, orig, AliasSlot::Plain));
+    };
+    let Some(name) = cleaned_alias(&alias_raw) else {
+        return Some((path_part, orig, AliasSlot::Skip));
+    };
+    Some((path_part, orig, AliasSlot::Aliased(name)))
+}
+
 /// Split an expanded path into its path part and optional alias.
 ///
 /// Whitespace inside the path (newlines from multiline `use` blocks) is
@@ -187,6 +217,19 @@ fn next_is_ws(bytes: &[u8], pos: usize) -> bool {
 #[must_use]
 pub fn strip_raw(ident: &str) -> &str {
     ident.strip_prefix("r#").unwrap_or(ident)
+}
+
+/// Cleaned alias name, if it binds a usable name.
+///
+/// Anonymous (`as _`), empty, and malformed aliases bind nothing, so they
+/// stay skipped by every alias lint.
+#[must_use]
+pub fn cleaned_alias(raw: &str) -> Option<String> {
+    let name = strip_raw(raw.trim()).trim().to_owned();
+    if name.is_empty() || name == "_" || name.contains('*') || name.contains(':') {
+        return None;
+    }
+    Some(name)
 }
 
 /// Original imported name for a path, with `self` resolving to its parent.

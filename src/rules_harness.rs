@@ -40,8 +40,7 @@ pub fn check_test_rules(output: &mut String, files: &[SourceFile]) -> bool {
     fail |= show(
         output,
         "Helper functions inside mod tests must come before #[test] functions.",
-        &test_helper_order(&te
-            st_sources),
+        &test_helper_order(&test_sources),
     );
     fail |= show(
         output,

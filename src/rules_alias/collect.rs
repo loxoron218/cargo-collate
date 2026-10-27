@@ -91,6 +91,20 @@ pub fn use_body(stmt: &str) -> Option<String> {
     Some(body.trim().to_owned())
 }
 
+/// True if no attribute directly precedes the statement.
+///
+/// Configuration-gated imports live in different compilation worlds, so
+/// statements carrying gates stay out of ordering and consistency checks.
+#[must_use]
+pub fn is_ungated(lines: &[String], start: usize) -> bool {
+    if start <= 1 {
+        return true;
+    }
+    lines
+        .get(start.saturating_sub(2))
+        .is_none_or(|line| !line.trim_start().starts_with("#["))
+}
+
 /// All binders plus aliased entries as original, alias, and statement index.
 #[must_use]
 pub fn collect_imports(

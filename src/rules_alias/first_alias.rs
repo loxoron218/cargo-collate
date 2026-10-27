@@ -15,9 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     rules_alias::{
         alias_line,
-        collect::{collect_use_stmts, use_body},
+        collect::{collect_use_stmts, is_ungated, use_body},
         format_hits,
-        import_alias::{is_prelude, original_name, split_alias, strip_raw},
+        import_alias::{
+            AliasSlot::{Aliased, Plain, Skip},
+            is_prelude, resolved_import,
+        },
         local_scope::collect_locals,
         thiserror::is_thiserror_error,
     },
@@ -39,16 +42,6 @@ struct Entry {
     depth: usize,
     /// Index of the enclosing `use` statement in source order.
     stmt: usize,
-}
-
-/// Alias slot claim for first-occurrence ordering.
-enum Slot {
-    /// Anonymous or malformed import claiming no slot.
-    Skip,
-    /// Plain or same-name import claiming the first slot.
-    Plain,
-    /// Aliased import carrying this alias.
-    Aliased(String),
 }
 
 /// Import aliases on the first occurrence of a name in the same scope.
@@ -117,15 +110,6 @@ fn indent_depth(lines: &[String], start: usize) -> usize {
 ///
 /// Configuration-gated imports live in different compilation worlds, so
 /// source order across gates says nothing about collisions.
-fn is_ungated(lines: &[String], start: usize) -> bool {
-    if start <= 1 {
-        return true;
-    }
-    lines
-        .get(start.saturating_sub(2))
-        .is_none_or(|line| !line.trim_start().starts_with("#["))
-}
-
 /// Push one expanded path, skipping prelude origins and anonymous imports.
 ///
 /// `thiserror::Error` stays skipped since its collisions belong to the
@@ -138,61 +122,29 @@ fn push_entry(
     stmt: usize,
     ordered: &mut Vec<Entry>,
 ) {
-    let (path_part, alias_opt) = split_alias(expanded);
+    let Some((path_part, orig, slot)) = resolved_import(expanded) else {
+        return;
+    };
     if is_thiserror_error(&path_part) {
         return;
     }
-    let Some(orig) = original_name(&path_part) else {
-        return;
-    };
     if is_prelude(&orig) {
         return;
     }
-    let Some(alias_raw) = alias_opt else {
-        ordered.push(Entry {
-            orig,
-            alias: None,
-            start,
-            end,
-            depth,
-            stmt,
-        });
-        return;
+    let alias = match slot {
+        Skip => return,
+        Plain => None,
+        Aliased(name) if name == orig => None,
+        Aliased(name) => Some(name),
     };
-    match clean_alias(&alias_raw, &orig) {
-        Slot::Skip => {}
-        Slot::Plain => ordered.push(Entry {
-            orig,
-            alias: None,
-            start,
-            end,
-            depth,
-            stmt,
-        }),
-        Slot::Aliased(alias) => ordered.push(Entry {
-            orig,
-            alias: Some(alias),
-            start,
-            end,
-            depth,
-            stmt,
-        }),
-    }
-}
-
-/// Slot claim for one alias, distinguishing anonymous imports.
-///
-/// Same-name aliases count as plain claims so only the other lint flags
-/// them, while `as _` binds nothing and stays skipped.
-fn clean_alias(raw: &str, orig: &str) -> Slot {
-    let name = strip_raw(raw.trim()).trim().to_owned();
-    if name == "_" || name.is_empty() || name.contains('*') || name.contains(':') {
-        return Slot::Skip;
-    }
-    if name == orig {
-        return Slot::Plain;
-    }
-    Slot::Aliased(name)
+    ordered.push(Entry {
+        orig,
+        alias,
+        start,
+        end,
+        depth,
+        stmt,
+    });
 }
 
 /// Flagged alias lines where the first import of a name is aliased.

@@ -36,7 +36,8 @@ use {
     annotation_rules::check_doc_rules,
     report::{clone_check, report_misuse, show, user_args},
     rules_alias::{
-        first_alias::first_occurrence_alias, thiserror::thiserror_alias, unnecessary_aliases,
+        first_alias::first_occurrence_alias, inconsistent::inconsistent_aliases,
+        thiserror::thiserror_alias, unnecessary_aliases,
     },
     rules_cycles::circular_deps,
     rules_harness::check_test_rules,
@@ -236,6 +237,11 @@ fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Unnecessary import aliases; remove as without conflicts.",
         &unnecessary_aliases(files),
+    );
+    fail |= show(
+        output,
+        "Inconsistent aliases for the same import; keep one alias per path across files.",
+        &inconsistent_aliases(files),
     );
     fail |= show(
         output,
