@@ -56,6 +56,7 @@ use {
         layout::{deep_nesting, long_files},
         manifest::stray_mod_rs,
         naming::{collision::duplicate_stems, grouping::generic_dirs},
+        num_traits::convert_hits::unnecessary_num_traits_hits,
         sync::{hits::std_sync_hits, thread_hits::thread_unsafe_hits},
         tracing::unstructured_tracing_hits,
         tracing_harness::test_tracing_hits,
@@ -220,6 +221,11 @@ fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Std sync Mutex/RwLock/Condvar; use parking_lot instead.",
         &std_sync_hits(files),
+    );
+    fail |= show(
+        output,
+        "Unnecessary num_traits conversions; use f64::from or f32::from instead.",
+        &unnecessary_num_traits_hits(files),
     );
     fail |= show(
         output,

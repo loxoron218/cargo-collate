@@ -43,7 +43,8 @@ fn use_span(file: &SourceFile, start: usize) -> Option<(usize, String)> {
 }
 
 /// Joined `use` statements of one file with line ranges.
-fn collect_use_blocks(file: &SourceFile) -> Vec<UseBlock> {
+#[must_use]
+pub fn collect_use_blocks(file: &SourceFile) -> Vec<UseBlock> {
     let mut out = Vec::new();
     let mut idx = 0;
     while idx < file.stripped.len() {
@@ -65,28 +66,6 @@ fn collect_use_blocks(file: &SourceFile) -> Vec<UseBlock> {
         idx = end.saturating_add(1);
     }
     out
-}
-
-/// Blocks and per-block std lock names of one file.
-#[must_use]
-pub fn use_blocks_with_locks(file: &SourceFile) -> (Vec<UseBlock>, Vec<Vec<String>>) {
-    let blocks = collect_use_blocks(file);
-    let mut names = Vec::new();
-    for block in &blocks {
-        names.push(block_std_names(&block.joined));
-    }
-    (blocks, names)
-}
-
-/// Blocks and per-block thread-unsafe names of one file.
-#[must_use]
-pub fn use_blocks_with_thread_unsafe(file: &SourceFile) -> (Vec<UseBlock>, Vec<Vec<String>>) {
-    let blocks = collect_use_blocks(file);
-    let mut names = Vec::new();
-    for block in &blocks {
-        names.push(block_thread_names(&block.joined));
-    }
-    (blocks, names)
 }
 
 /// Text after the leading `use` keyword of a joined statement.
@@ -176,7 +155,21 @@ fn expand_tree(text: &str, prefix: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Leaf `use` paths of one statement body.
+/// Leaf `use` paths of one joined `use` statement.
+///
+/// # Arguments
+///
+/// * `joined` - Joined statement code without line comments.
+///
+/// # Returns
+///
+/// * `Vec<String>` - Expanded leaf paths, aliases kept.
+#[must_use]
+pub fn statement_leaves(joined: &str) -> Vec<String> {
+    expand_use_body(&use_body(joined))
+}
+
+/// Leaf paths of one statement body, aliases kept.
 fn expand_use_body(body: &str) -> Vec<String> {
     let cleaned = body.trim().trim_end_matches(';').trim().to_owned();
     let mut out = Vec::new();
@@ -200,7 +193,8 @@ fn alias_split(leaf: &str) -> (&str, Option<&str>) {
 }
 
 /// Path segments of a leaf before any `as` alias.
-fn leaf_segments(leaf: &str) -> Vec<String> {
+#[must_use]
+pub fn leaf_segments(leaf: &str) -> Vec<String> {
     let mut segments = Vec::new();
     for part in alias_split(leaf).0.split("::") {
         let segment = part.trim().trim_start_matches("r#");
@@ -212,7 +206,8 @@ fn leaf_segments(leaf: &str) -> Vec<String> {
 }
 
 /// Local name of a leaf after any `as` alias, if any.
-fn leaf_alias(leaf: &str) -> Option<String> {
+#[must_use]
+pub fn leaf_alias(leaf: &str) -> Option<String> {
     let alias = alias_split(leaf).1?;
     let name = alias.trim().trim_start_matches("r#");
     (!name.is_empty()).then(|| name.to_owned())
@@ -259,7 +254,8 @@ fn extend_glob_names(out: &mut Vec<String>) {
 }
 
 /// Local lock names a joined `use` statement pulls from `std`.
-fn block_std_names(joined: &str) -> Vec<String> {
+#[must_use]
+pub fn block_std_names(joined: &str) -> Vec<String> {
     let mut out = Vec::new();
     for leaf in expand_use_body(&use_body(joined)) {
         if is_std_glob(&leaf) {
@@ -368,7 +364,8 @@ fn extend_thread_glob(leaf: &str, out: &mut Vec<String>) {
 }
 
 /// Local thread-unsafe names a joined `use` statement pulls in.
-fn block_thread_names(joined: &str) -> Vec<String> {
+#[must_use]
+pub fn block_thread_names(joined: &str) -> Vec<String> {
     let mut out = Vec::new();
     for leaf in expand_use_body(&use_body(joined)) {
         extend_thread_glob(&leaf, &mut out);

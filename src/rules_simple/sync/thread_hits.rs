@@ -3,8 +3,7 @@
 use crate::{
     rules_simple::sync::{
         detect::has_thread_unsafe,
-        hits::{check_body_with, collect_names, has_bare_name},
-        locks::use_blocks_with_thread_unsafe,
+        hits::{check_body_with, collect_names, has_bare_name, use_blocks_with_thread_unsafe},
     },
     scan::SourceFile,
 };

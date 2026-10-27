@@ -4,7 +4,7 @@ use crate::{
     lexer::marker::cut_line_comment,
     rules_simple::sync::{
         detect::{has_std_sync_lock, is_ident_byte, is_word_start, skip_ws},
-        locks::{UseBlock, use_blocks_with_locks},
+        locks::{UseBlock, block_std_names, block_thread_names, collect_use_blocks},
     },
     scan::SourceFile,
 };
@@ -75,7 +75,8 @@ pub fn push_hit_at(out: &mut Vec<String>, file: &SourceFile, idx: usize) {
 }
 
 /// True if `name` matches at `i` with identifier boundaries on both sides.
-fn whole_word_at(bytes: &[u8], i: usize, name: &str) -> bool {
+#[must_use]
+pub fn whole_word_at(bytes: &[u8], i: usize, name: &str) -> bool {
     let end = i.saturating_add(name.len());
     is_word_start(bytes, i)
         && bytes.get(end).is_none_or(|b| !is_ident_byte(*b))
@@ -138,6 +139,38 @@ fn check_file_std_sync(file: &SourceFile, out: &mut Vec<String>) {
     let (blocks, per_block) = use_blocks_with_locks(file);
     let names = collect_names(file, &blocks, per_block, out);
     check_body_with(file, &blocks, &names, out, line_violates);
+}
+
+/// Blocks and per-block names of one file via `names_of`.
+///
+/// # Arguments
+///
+/// * `file` - Scanned source file with original and blanked lines.
+/// * `names_of` - Local names pulled by one joined `use` statement.
+///
+/// # Returns
+///
+/// * `(Vec<UseBlock>, Vec<Vec<String>>)` - Statements with their names.
+pub fn use_blocks_with(
+    file: &SourceFile,
+    names_of: fn(&str) -> Vec<String>,
+) -> (Vec<UseBlock>, Vec<Vec<String>>) {
+    let blocks = collect_use_blocks(file);
+    let mut names = Vec::new();
+    for block in &blocks {
+        names.push(names_of(&block.joined));
+    }
+    (blocks, names)
+}
+
+/// Blocks and per-block std lock names of one file.
+pub fn use_blocks_with_locks(file: &SourceFile) -> (Vec<UseBlock>, Vec<Vec<String>>) {
+    use_blocks_with(file, block_std_names)
+}
+
+/// Blocks and per-block thread-unsafe names of one file.
+pub fn use_blocks_with_thread_unsafe(file: &SourceFile) -> (Vec<UseBlock>, Vec<Vec<String>>) {
+    use_blocks_with(file, block_thread_names)
 }
 
 /// Collect banned names from use blocks, pushing import hits to `out`.

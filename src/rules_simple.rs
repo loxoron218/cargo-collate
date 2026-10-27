@@ -14,6 +14,7 @@ pub mod hygiene;
 pub mod layout;
 pub mod manifest;
 pub mod naming;
+pub mod num_traits;
 pub mod sync;
 pub mod tracing;
 pub mod tracing_harness;
