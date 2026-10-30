@@ -66,7 +66,7 @@ use {
     rules_ui::{
         builder_pattern::builder_pattern_hits, missing_css_classes::missing_css_classes_hits,
         missing_labels::missing_labels_hits, missing_underline::missing_underline_hits,
-        ui_files::ui_file_hits,
+        spacing_scale::spacing_scale_hits, ui_files::ui_file_hits,
     },
     scan::{
         SourceFile, discover_roots, have, load_files, load_manifests, rg_clippy_toml, rg_files,
@@ -351,6 +351,12 @@ fn check_ui_rules(output: &mut String, dirs: &[String], files: &[SourceFile]) ->
         "Mnemonic `_X` label text without underline enablement; add use_underline(true) to the \
          builder or set_use_underline(true) in the same fn.",
         &missing_underline_hits(files),
+    );
+    fail |= show(
+        output,
+        "Spacing off the 6px scale (6/12/18/24/30); keep spacing and margin arguments plus inline \
+         `px` on the scale instead, with no exemptions.",
+        &spacing_scale_hits(files),
     );
     fail
 }

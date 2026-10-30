@@ -31,7 +31,8 @@ struct LineScan {
 /// # Returns
 ///
 /// * `Option<(usize, usize)>` - Hash count and content start past the quote.
-fn raw_opener_at(bytes: &[u8], idx: usize) -> Option<(usize, usize)> {
+#[must_use]
+pub fn raw_opener_at(bytes: &[u8], idx: usize) -> Option<(usize, usize)> {
     if !boundary_before(bytes, idx) {
         return None;
     }
@@ -68,7 +69,8 @@ fn raw_opener_at(bytes: &[u8], idx: usize) -> Option<(usize, usize)> {
 /// # Returns
 ///
 /// * `Option<usize>` - Resume index past the closer.
-fn raw_closer_end_at(bytes: &[u8], idx: usize, hashes: usize) -> Option<usize> {
+#[must_use]
+pub fn raw_closer_end_at(bytes: &[u8], idx: usize, hashes: usize) -> Option<usize> {
     if bytes.get(idx) != Some(&b'"') {
         return None;
     }
@@ -96,7 +98,8 @@ fn raw_closer_end_at(bytes: &[u8], idx: usize, hashes: usize) -> Option<usize> {
 /// # Returns
 ///
 /// * `bool` - True for byte quotes outside identifiers.
-fn is_byte_opener_at(bytes: &[u8], idx: usize) -> bool {
+#[must_use]
+pub fn is_byte_opener_at(bytes: &[u8], idx: usize) -> bool {
     boundary_before(bytes, idx)
         && bytes.get(idx) == Some(&b'b')
         && bytes.get(idx.saturating_add(1)) == Some(&b'"')
