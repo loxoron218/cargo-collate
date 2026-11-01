@@ -59,6 +59,7 @@ use {
         manifest::stray_mod_rs,
         naming::{collision::duplicate_stems, grouping::generic_dirs},
         num_traits::convert_hits::unnecessary_num_traits_hits,
+        pins::unnecessary_pins_hits,
         sync::{hits::std_sync_hits, thread_hits::thread_unsafe_hits},
         tracing::unstructured_tracing_hits,
         tracing_harness::test_tracing_hits,
@@ -99,6 +100,14 @@ fn run() -> i32 {
     fail |= check_test_rules(&mut output, &files);
     fail |= check_doc_rules(&mut output, &files);
     fail |= check_layout_rules(&mut output, &dirs, &files);
+    let Some(pin_hits) = unnecessary_pins_hits(&load_manifests(&rg_manifests(&dirs)), &dirs) else {
+        return report_misuse("ERROR: pin trial check inconclusive");
+    };
+    fail |= show(
+        &mut output,
+        "Unnecessary exact version pins; remove the `=` pin.",
+        &pin_hits,
+    );
     fail |= check_ui_rules(&mut output, &dirs, &files);
 
     let mut handle = stdout().lock();

@@ -182,6 +182,9 @@ mod tests {
         if entry_text.contains("clone_check") {
             found.push("clone_check".to_owned());
         }
+        if entry_text.contains("unnecessary_pins_hits") {
+            found.push("unnecessary_pins_hits".to_owned());
+        }
         let wired_norm: BTreeSet<String> = found
             .iter()
             .map(|name| {

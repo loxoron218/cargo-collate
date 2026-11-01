@@ -16,6 +16,7 @@ pub mod leaks;
 pub mod manifest;
 pub mod naming;
 pub mod num_traits;
+pub mod pins;
 pub mod sync;
 pub mod tracing;
 pub mod tracing_harness;

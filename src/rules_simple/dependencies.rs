@@ -174,7 +174,8 @@ fn step_pending(
 }
 
 /// Dependency name from the left side of `=`, without quotes or dotted suffixes.
-fn dep_name(left: &str) -> String {
+#[must_use]
+pub fn dep_name(left: &str) -> String {
     let head = left.split('.').next().unwrap_or("");
     head.trim()
         .trim_matches('"')
