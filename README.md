@@ -71,6 +71,7 @@ workspace scope is the shared git toplevel.
 | `stray_test_comments` | Stray comments inside cfg-test modules with docs exempt. |
 | `stray_uses` | Stray use after code; keep all use at module top. Complements `clippy::arbitrary_source_item_ordering`. |
 | `test_helper_order` | Helper functions inside mod tests must come before `#[test]` functions. |
+| `test_module_bottom` | Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after. |
 | `test_tracing` | Tracing in test functions; move logging into non-test helpers, or delete markers that anyhow already covers. |
 | `thiserror_alias` | Aliased thiserror::Error; keep thiserror plain and alias the other Error instead. |
 | `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, parking_lot, OnceLock, or Arc instead. |

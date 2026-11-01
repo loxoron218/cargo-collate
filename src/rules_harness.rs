@@ -7,6 +7,7 @@ pub mod order;
 pub mod parent_gate;
 pub mod range;
 pub mod stray_comment;
+pub mod suite_bottom;
 pub mod suite_comments;
 pub mod suite_mod_inner;
 pub mod suite_order;
@@ -22,6 +23,7 @@ use crate::{
         order::module_order,
         parent_gate::ungated_test_modules,
         stray_comment::stray_test_comments,
+        suite_bottom::test_module_bottom,
         suite_order::test_helper_order,
     },
     rules_simple::cfg_harness::{cfg_test_files, multi_cfg_files},
@@ -84,6 +86,11 @@ pub fn check_test_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Mixed mod groups; separate macro_use, ordinary, and cfg(test) blocks with blank lines.",
         &mixed_mod_groups(files),
+    );
+    fail |= show(
+        output,
+        "Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after.",
+        &test_module_bottom(files),
     );
     fail
 }
