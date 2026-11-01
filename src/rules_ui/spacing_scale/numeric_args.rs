@@ -8,7 +8,7 @@
 use crate::{
     rules_ui::{
         builder_pattern::{box_shape::is_gtk_box_new, file_scan_hits, trigger::dotted_name_at},
-        missing_labels::labels_trigger::cursor_after_gap,
+        missing_labels::labels_trigger::{close_after_comma, cursor_after_gap},
         spacing_scale::on_scale,
         ui_ext::is_ident_byte,
     },
@@ -90,10 +90,7 @@ fn bare_int_at(bytes: &[u8], start: usize) -> Option<(i32, usize)> {
 /// * `Option<i32>` - Parsed argument value on `(n)` or `(n,)`.
 fn int_then_close(bytes: &[u8], start: usize) -> Option<i32> {
     let (value, end) = bare_int_at(bytes, start)?;
-    let mut close = cursor_after_gap(bytes, end);
-    if bytes.get(close) == Some(&b',') {
-        close = cursor_after_gap(bytes, close.saturating_add(1));
-    }
+    let close = close_after_comma(bytes, end);
     (bytes.get(close) == Some(&b')')).then_some(value)
 }
 

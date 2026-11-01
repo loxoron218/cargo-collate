@@ -77,6 +77,43 @@ fn is_ui_file(file: &SourceFile) -> bool {
     })
 }
 
+/// Hit lines scanning every byte of blanked `text`.
+///
+/// Runs `hit_at` at every byte offset with one-based line tracking, so
+/// multiline calls attribute to their opening line. Shared ungated driver
+/// for widget scans and radii, so each capability keeps one loop shape.
+///
+/// # Arguments
+///
+/// * `file` - Scanned source file.
+/// * `text` - Joined code text with strings blanked and tails cut.
+/// * `hit_at` - Finding for the offset and line holding it, if any.
+///
+/// # Returns
+///
+/// * `Vec<String>` - Hit lines in scan order.
+#[must_use]
+pub fn text_scan_hits(
+    file: &SourceFile,
+    text: &str,
+    hit_at: impl Fn(&SourceFile, &str, usize, usize) -> Option<String>,
+) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut hits = Vec::new();
+    let mut lineno: usize = 1;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if let Some(hit) = hit_at(file, text, idx, lineno) {
+            hits.push(hit);
+        }
+        if bytes.get(idx) == Some(&b'\n') {
+            lineno = lineno.saturating_add(1);
+        }
+        idx = idx.saturating_add(1);
+    }
+    hits
+}
+
 /// Findings of one file scan with one-based line tracking.
 ///
 /// Runs `hit_at` at every byte offset of the joined code text, so multiline
@@ -99,21 +136,7 @@ pub fn file_scan_hits(
     if !is_ui_file(file) {
         return Vec::new();
     }
-    let text = code_text(file);
-    let bytes = text.as_bytes();
-    let mut hits = Vec::new();
-    let mut lineno: usize = 1;
-    let mut idx = 0;
-    while idx < bytes.len() {
-        if let Some(hit) = hit_at(file, &text, idx, lineno) {
-            hits.push(hit);
-        }
-        if bytes.get(idx) == Some(&b'\n') {
-            lineno = lineno.saturating_add(1);
-        }
-        idx = idx.saturating_add(1);
-    }
-    hits
+    text_scan_hits(file, &code_text(file), hit_at)
 }
 
 /// Builder-pattern findings across files.

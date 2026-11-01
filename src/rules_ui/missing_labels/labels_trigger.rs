@@ -138,6 +138,28 @@ pub fn cursor_after_gap(bytes: &[u8], start: usize) -> usize {
     cursor
 }
 
+/// Cursor past an optional trailing comma starting at `end`.
+///
+/// Shared `(n)` and `(n,)` tail for single-argument calls, so numeric and
+/// radius lints keep one spelling of the comma skip.
+///
+/// # Arguments
+///
+/// * `bytes` - Body bytes under scan.
+/// * `end` - Index past the literal argument.
+///
+/// # Returns
+///
+/// * `usize` - Resume index at `)` or past the comma.
+#[must_use]
+pub fn close_after_comma(bytes: &[u8], end: usize) -> usize {
+    let mut close = cursor_after_gap(bytes, end);
+    if bytes.get(close) == Some(&b',') {
+        close = cursor_after_gap(bytes, close.saturating_add(1));
+    }
+    close
+}
+
 /// True if an opener sits at `cursor`.
 ///
 /// # Arguments
