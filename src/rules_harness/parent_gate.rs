@@ -68,7 +68,7 @@ fn decl_line(lines: &[String], stem: &str) -> Option<usize> {
 ///
 /// Covers `all(test, …)` and `any(test, …)` shapes alongside exact
 /// `cfg(test)` markers; `not(test)` never counts, and lines without `cfg`
-/// stay silent so nearby test-named items never leak in.
+/// stay silent so nearby test-named items never bleed in.
 fn has_combined_test_gate(line: &str) -> bool {
     let code = code_of(line);
     if code.contains("/*") || code.contains("*/") || !code.contains("cfg") {

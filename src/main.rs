@@ -55,6 +55,7 @@ use {
             path_include::path_include_hits, scoped_pub::scoped_pub_hits,
         },
         layout::{deep_nesting, long_files},
+        leaks::leak_hits,
         manifest::stray_mod_rs,
         naming::{collision::duplicate_stems, grouping::generic_dirs},
         num_traits::convert_hits::unnecessary_num_traits_hits,
@@ -235,9 +236,23 @@ fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
+        "Leaked memory; do not use `leak`, `into_raw`, `into_raw_fd`, `into_raw_handle`, \
+         `into_raw_socket`, `into_raw_parts`, `into_raw_with_allocator`, \
+         `into_raw_parts_with_allocator`, `forget`, or `forget_unsized`.",
+        &leak_hits(files),
+    );
+    fail |= show(
+        output,
         "Unnecessary import aliases; remove as without conflicts.",
         &unnecessary_aliases(files),
     );
+    fail |= check_alias_rules(output, files);
+    fail
+}
+
+/// Import alias consistency rules.
+fn check_alias_rules(output: &mut String, files: &[SourceFile]) -> bool {
+    let mut fail = false;
     fail |= show(
         output,
         "Inconsistent aliases for the same import; keep one alias per path across files.",

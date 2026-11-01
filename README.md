@@ -41,6 +41,7 @@ workspace scope is the shared git toplevel.
 | `hardcoded_radii` | Hardcoded radii; avoid literal corner radii in gtk4-rs and libadwaita code and CSS strings. |
 | `inconsistent_aliases` | Inconsistent aliases for the same import; keep one alias per path across files. |
 | `inner_test_gates` | Inner cfg-test gates; use cfg(test) mod tests instead. |
+| `leak_hits` | Leaked memory; do not use `leak`, `into_raw`, `into_raw_fd`, `into_raw_handle`, `into_raw_socket`, `into_raw_parts`, `into_raw_with_allocator`, `into_raw_parts_with_allocator`, `forget`, or `forget_unsized`. |
 | `let_underscore` | Let-underscore discards; handle values explicitly instead of discarding them. |
 | `line_comments` | Remove all line comments. |
 | `long_files` | Source files over limit (400 lines); trim unnecessary lines first, split into smaller modules when no longer possible. |

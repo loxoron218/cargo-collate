@@ -12,6 +12,7 @@ pub mod dependencies;
 pub mod expect;
 pub mod hygiene;
 pub mod layout;
+pub mod leaks;
 pub mod manifest;
 pub mod naming;
 pub mod num_traits;

@@ -97,7 +97,7 @@ fn rank_of(head: &str, pkg_name: Option<&str>, locals: &BTreeSet<String>) -> u8 
 /// Group rank for a consolidated `use { ... }` block plus mixed flag.
 ///
 /// Only the first segment of each top-level entry counts, so nested paths
-/// inside grouped entries never leak inner segments into the verdict.
+/// inside grouped entries never bleed inner segments into the verdict.
 fn classify_brace(body: &str, pkg_name: Option<&str>, locals: &BTreeSet<String>) -> (u8, bool) {
     let mut first: Option<u8> = None;
     let mut mixed = false;

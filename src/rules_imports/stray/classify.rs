@@ -85,7 +85,7 @@ pub fn is_filler(code: &str) -> bool {
 /// Name of the `mod` whose opener sits at byte `brace_at` in `code`, if any.
 ///
 /// Only the segment after the last `;` counts, so earlier statements on the
-/// same line never leak their meaning into the brace.
+/// same line never bleed their meaning into the brace.
 #[must_use]
 pub fn mod_name_before(code: &str, brace_at: usize) -> Option<String> {
     let prefix = code.get(..brace_at)?;
@@ -105,7 +105,7 @@ pub fn undecided_mod(code: &str) -> Option<String> {
 ///
 /// Only `macro_rules!` and `macro` items count; plain invocations hold
 /// literal code tracked normally. Only the segment after the last `;`
-/// counts, so earlier statements never leak into the brace.
+/// counts, so earlier statements never bleed into the brace.
 #[must_use]
 pub fn is_macro_def_open(code: &str, brace_at: usize) -> bool {
     let Some(prefix) = code.get(..brace_at) else {
