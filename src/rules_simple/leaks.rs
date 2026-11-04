@@ -1,7 +1,7 @@
 //! Banned memory-escape detectors.
 
 use crate::{
-    lexer::word::has_word,
+    lexer::{marker::cut_line_comment, word::has_word},
     scan::{SourceFile, collect_line_hits},
 };
 
@@ -24,21 +24,22 @@ const BANNED_WORDS: [&str; 10] = [
     "forget_unsized",
 ];
 
-/// True if `code` holds a banned memory-escape word outside strings.
+/// True if `code` holds a banned memory-escape word outside strings and comments.
 ///
 /// # Arguments
 ///
-/// * `code` - String-blanked line with comments intact.
+/// * `code` - String-blanked line; comment tails stay ignored.
 ///
 /// # Returns
 ///
-/// * `bool` - True when a banned word appears.
+/// * `bool` - True when a banned word appears in code.
 #[must_use]
 pub fn has_leak_call(code: &str) -> bool {
-    BANNED_WORDS.iter().any(|word| has_word(code, word))
+    let tail = cut_line_comment(code);
+    BANNED_WORDS.iter().any(|word| has_word(tail, word))
 }
 
-/// Banned memory-escape findings across files, strings ignored.
+/// Banned memory-escape findings across files, strings and comments ignored.
 ///
 /// # Arguments
 ///
@@ -77,8 +78,19 @@ mod tests {
         assert!(has_leak_call("mem::forget(v);"));
         assert!(has_leak_call("std::mem::forget(v);"));
         assert!(has_leak_call("mem::forget_unsized(v);"));
-        assert!(has_leak_call("// note about leak"));
-        assert!(has_leak_call("/// docs mention forget"));
+    }
+
+    #[test]
+    fn comments_silent() {
+        assert!(!has_leak_call("// note about leak"));
+        assert!(!has_leak_call("/// docs mention forget"));
+        assert!(!has_leak_call(
+            "/// Owns fire-and-forget UI handles (signal IDs, tasks, sources, bindings)."
+        ));
+        assert!(!has_leak_call("//! Also owns fire-and-forget GTK handles."));
+        assert!(!has_leak_call("let x = 1; // leak"));
+        assert!(!has_leak_call("let p = Box::new(1); // forget"));
+        assert!(has_leak_call("let p = Box::into_raw(b); // ok"));
     }
 
     #[test]
@@ -93,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn strings_silent_comments_flagged() {
+    fn strings_and_comments_silent() {
         let files = vec![test_file("src/a.rs", &[r#"let s = "leak";"#])];
         assert!(leak_hits(&files).is_empty(), "string contents stay silent");
         let raw = vec![test_file(
@@ -102,7 +114,12 @@ mod tests {
         )];
         assert!(leak_hits(&raw).is_empty(), "raw interiors stay silent");
         let comment = vec![test_file("src/a.rs", &["fn f() {} // leak"])];
-        assert_eq!(leak_hits(&comment).len(), 1, "tails flag");
+        assert!(leak_hits(&comment).is_empty(), "tails stay silent");
+        let doc = vec![test_file(
+            "src/a.rs",
+            &["/// Owns fire-and-forget UI handles for the application lifetime."],
+        )];
+        assert!(leak_hits(&doc).is_empty(), "doc prose stays silent");
     }
 
     #[test]
