@@ -1,29 +1,23 @@
 //! Isolated trial builds proving exact pins unnecessary.
 //!
 //! Each candidate pin relaxes to caret inside a throwaway tree copy while
-//! the scanned repo never mutates; only a succeeding
-//! `cargo check --all-targets` flags the original pin line.
+//! the scanned repo never mutates; only a succeeding `cargo check
+//! --all-targets` that selects a version newer than the pin flags the
+//! original pin line. Trees that keep resolving the pinned version prove
+//! nothing and stay silent.
 
-use std::{
-    env::temp_dir,
-    fs::{DirEntry, copy, create_dir_all, read_dir, remove_dir_all, write},
-    path::{Path, PathBuf},
-    process::{Command, id},
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs::write, path::Path, process::Command};
 
 use crate::{
     rules_simple::pins::{
         Pin,
         Trial::{self, CompileFail, Inconclusive, Pass},
-        version::bumped_lines,
+        proof::selects_newer,
+        tree::{cleanup, copy_tree, temp_root},
+        version::{bumped_lines, pinned_version},
     },
     scan::ManifestFile,
 };
-
-/// Process-wide trial-dir suffix.
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Trial-build every pin in an isolated tree copy.
 ///
@@ -119,11 +113,16 @@ pub fn is_fetch_failure(stderr: &str) -> bool {
     .any(|mark| lowered.contains(mark))
 }
 
-/// Trial-build one pin bumped to latest; records a hit when it succeeds.
+/// Trial-build one pin relaxed to caret; records a hit when it succeeds.
+///
+/// A hit needs proof, not just a passing build: the relaxed tree must select
+/// a version newer than the pin and compile it. Trees that keep resolving
+/// the pinned version (already newest, or held back by another requirement)
+/// stay silent instead of flagging.
 ///
 /// # Arguments
 ///
-/// * `pin` - Candidate to bump to latest.
+/// * `pin` - Candidate to relax to caret.
 /// * `manifests` - Loaded manifests for original text.
 /// * `base` - Trial tree to edit and check.
 /// * `runner` - Trial refresh and build for one tree.
@@ -142,6 +141,9 @@ fn step_pin(
     let Some(original) = manifest_lines(manifests, &pin.path) else {
         return false;
     };
+    let Some(pinned) = pinned_version(original, pin) else {
+        return true;
+    };
     let Some(bumped) = bumped_lines(original, pin) else {
         return true;
     };
@@ -157,6 +159,7 @@ fn step_pin(
         return false;
     }
     if outcome == Pass
+        && selects_newer(base, &pin.name, &pinned)
         && let Some(line) = original.get(pin.start)
     {
         let number = pin.start.saturating_add(1);
@@ -169,89 +172,6 @@ fn step_pin(
 fn manifest_lines<'a>(manifests: &'a [ManifestFile], path: &str) -> Option<&'a Vec<String>> {
     let found = manifests.iter().find(|file| file.path.as_str() == path)?;
     Some(&found.lines)
-}
-
-/// Fresh temp dir for one pin-trial run, if creation succeeded.
-fn temp_root() -> Option<PathBuf> {
-    let unique = format!(
-        "cargo-collate-pins-{}-{}-{}",
-        id(),
-        nanos(),
-        COUNTER.fetch_add(1, Relaxed)
-    );
-    let root = temp_dir().join(unique);
-    create_dir_all(&root).ok()?;
-    Some(root)
-}
-
-/// Nanos since epoch for temp-dir uniqueness.
-fn nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_u128, |span| span.as_nanos())
-}
-
-/// Copy `src` into `dst`, skipping build output dirs.
-///
-/// # Arguments
-///
-/// * `src` - Tree to copy.
-/// * `dst` - Fresh destination dir.
-///
-/// # Returns
-///
-/// * `bool` - True when every entry copied.
-fn copy_tree(src: &Path, dst: &Path) -> bool {
-    if create_dir_all(dst).is_err() {
-        return false;
-    }
-    let Ok(entries) = read_dir(src) else {
-        return false;
-    };
-    for entry in entries {
-        let Ok(item) = entry else {
-            return false;
-        };
-        let full = item.path();
-        if !copy_entry(&item, &full, dst) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Copy one `read_dir` item into `dst`.
-///
-/// # Arguments
-///
-/// * `item` - Entry to copy.
-/// * `full` - Source path of the entry.
-/// * `dst` - Destination root.
-///
-/// # Returns
-///
-/// * `bool` - True when the entry copied.
-fn copy_entry(item: &DirEntry, full: &Path, dst: &Path) -> bool {
-    let name = item.file_name().to_string_lossy().into_owned();
-    if name == "target" || name == "vendor" {
-        return true;
-    }
-    let target = dst.join(item.file_name());
-    let Ok(kind) = item.file_type() else {
-        return false;
-    };
-    if kind.is_dir() {
-        return copy_tree(full, &target);
-    }
-    if kind.is_file() || kind.is_symlink() {
-        return copy(full, &target).is_ok();
-    }
-    true
-}
-
-/// Remove `root`, best effort.
-fn cleanup(root: &Path) {
-    drop(remove_dir_all(root));
 }
 
 #[cfg(test)]
@@ -272,6 +192,19 @@ mod tests {
         },
         scan::{ManifestFile, builders::test_manifest},
     };
+
+    fn advance_lock(dir: &Path) {
+        drop(write(
+            dir.join("Cargo.lock"),
+            "[[package]]\nname = \"alsa\"\nversion = \"0.11.5\"\n",
+        ));
+    }
+
+    fn maybe_advance_lock(dir: &Path, seen: &AtomicBool) {
+        if seen.load(Relaxed) {
+            advance_lock(dir);
+        }
+    }
 
     fn pin_case(entry: &str) -> (Vec<ManifestFile>, Vec<Pin>) {
         let manifests = vec![test_manifest("Cargo.toml", &["[dependencies]", entry])];
@@ -295,7 +228,7 @@ mod tests {
         if text.contains("\"=0.11.0\"") {
             return Pass;
         }
-        if !text.contains("\"*\"") {
+        if !text.contains("\"0.11.0\"") {
             return CompileFail;
         }
         if let Some(seen) = seen {
@@ -313,6 +246,14 @@ mod tests {
             return None;
         }
         if write(root.join("Cargo.toml"), manifest).is_err() {
+            return None;
+        }
+        if write(
+            root.join("Cargo.lock"),
+            "[[package]]\nname = \"alsa\"\nversion = \"0.11.0\"\n",
+        )
+        .is_err()
+        {
             return None;
         }
         Some(root)
@@ -348,13 +289,32 @@ mod tests {
         let bumped_seen = AtomicBool::new(false);
         let runner = |dir: &Path, _: &str| {
             let text = read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
-            trial_answer(&text, Some(&bumped_seen), Pass)
+            let outcome = trial_answer(&text, Some(&bumped_seen), Pass);
+            maybe_advance_lock(dir, &bumped_seen);
+            outcome
         };
         let (hits, error) = verify_with_runner(&pins, &manifests, &src, &runner);
         scrub(&src);
         assert_eq!(hits.len(), 1, "bumped success flags");
         assert!(!error, "success never errors");
         assert!(bumped_seen.load(Relaxed), "trials bump");
+    }
+
+    #[test]
+    fn unchanged_lock_stays_silent() {
+        let entry = "alsa = { version = \"=0.11.0\", default-features = false }";
+        let src = fixture("stale", &format!("[dependencies]\n{entry}\n"));
+        assert!(src.is_some(), "fixture setup");
+        let Some(src) = src else { return };
+        let (manifests, pins) = pin_case(entry);
+        let runner = |dir: &Path, _: &str| {
+            let text = read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+            trial_answer(&text, None, Pass)
+        };
+        let (hits, error) = verify_with_runner(&pins, &manifests, &src, &runner);
+        scrub(&src);
+        assert!(hits.is_empty(), "same-version passes never flag");
+        assert!(!error, "same-version passes never error");
     }
 
     #[test]

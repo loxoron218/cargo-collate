@@ -2,11 +2,13 @@
 //!
 //! Collects `=x.y.z` pins across every dependency section, then
 //! trial-builds each pin relaxed to caret inside a throwaway tree copy.
-//! A pin flags only when `cargo check --all-targets` still succeeds;
-//! missing cargo, baseline breakage, and network failures surface as
-//! trial errors instead of findings.
+//! A pin flags only when the relaxed tree selects a newer version and
+//! `cargo check --all-targets` still succeeds; missing cargo, baseline breakage, and network
+//! failures surface as trial errors instead of findings.
 
 pub mod gather;
+pub mod proof;
+pub mod tree;
 pub mod trial;
 pub mod version;
 
@@ -44,7 +46,7 @@ pub enum Trial {
     Inconclusive,
 }
 
-/// Exact pins that still compile when relaxed to caret.
+/// Exact pins holding back a newer version that compiles under caret.
 ///
 /// # Arguments
 ///
