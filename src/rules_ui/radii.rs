@@ -95,9 +95,9 @@ mod tests {
             "src/a.rs",
             &[
                 "fn f() {",
-                "    let a = \"border-radius: 10px;\";",
-                "    let b = \"border-top-left-radius: 8.0px;\";",
-                "    let c = \"border-radius: 6px 7px;\";",
+                concat!("    let a = \"border-radius: ", "10px;\";"),
+                concat!("    let b = \"border-top-left-radius: ", "8.0px;\";"),
+                concat!("    let c = \"border-radius: ", "6px 7px;\";"),
                 "}",
             ],
         )];
