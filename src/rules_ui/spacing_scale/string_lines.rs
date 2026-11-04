@@ -274,7 +274,8 @@ pub fn line_string_hit<H>(
 /// * `value` - Off-scale pixel value on the line.
 fn push_px_hit(hits: &mut Vec<String>, file: &SourceFile, lineno: usize, line: &str, value: i32) {
     hits.push(format!(
-        "{}:{}:{line} help: spacing {value}px off the 6px scale (6/12/18/24/30)",
+        "{}:{}:{line} help: spacing {value}px off the 6px scale (6/12/18/24/30); snap to nearest \
+         scale step",
         file.path,
         lineno.saturating_add(1)
     ));

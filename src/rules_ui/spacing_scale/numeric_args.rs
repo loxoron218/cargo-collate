@@ -239,7 +239,8 @@ fn numeric_hit_at(file: &SourceFile, text: &str, idx: usize, lineno: usize) -> O
         .get(lineno.saturating_sub(1))
         .map_or("", String::as_str);
     Some(format!(
-        "{}:{lineno}:{line} help: spacing {value}px off the 6px scale (6/12/18/24/30)",
+        "{}:{lineno}:{line} help: spacing {value}px off the 6px scale (6/12/18/24/30); snap to \
+         nearest scale step",
         file.path
     ))
 }

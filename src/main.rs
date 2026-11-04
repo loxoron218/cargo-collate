@@ -384,8 +384,8 @@ fn check_ui_rules(output: &mut String, dirs: &[String], files: &[SourceFile]) ->
     );
     fail |= show(
         output,
-        "Spacing off the 6px scale (6/12/18/24/30); keep spacing and margin arguments plus inline \
-         `px` on the scale instead, with no exemptions.",
+        "Spacing off the 6px scale (6/12/18/24/30); snap spacing and margin arguments plus inline \
+         `px` to the nearest scale step, with no exemptions.",
         &spacing_scale_hits(files),
     );
     fail
