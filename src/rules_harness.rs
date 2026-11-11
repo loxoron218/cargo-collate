@@ -1,6 +1,8 @@
 //! Test-module and layout rules parent index.
 
 pub mod boundary;
+pub mod boxed;
+pub mod boxed_imports;
 pub mod inner_gate;
 pub mod mod_groups;
 pub mod order;
@@ -18,6 +20,7 @@ mod checks;
 use crate::{
     rules_harness::{
         boundary::{anyhow_leak, anyhow_site, missing_context},
+        boxed::boxed_error,
         inner_gate::inner_test_gates,
         mod_groups::mixed_mod_groups,
         order::module_order,
@@ -70,6 +73,11 @@ pub fn check_test_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Anyhow outside tests and binaries; library uses typed errors.",
         &anyhow_site(files),
+    );
+    fail |= show(
+        output,
+        "Boxed dyn Error in libraries; use typed thiserror enums instead.",
+        &boxed_error(files),
     );
     fail |= show(
         output,

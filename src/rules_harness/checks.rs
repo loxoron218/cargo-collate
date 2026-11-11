@@ -3,6 +3,7 @@
 use crate::{
     rules_harness::{
         boundary::{anyhow_leak, anyhow_site, missing_context},
+        boxed::boxed_error,
         order::module_order,
         range::{anyhow_gap, test_ranges},
         stray_comment::stray_test_comments,
@@ -319,4 +320,69 @@ fn stray_comment_flagged() {
         ],
     )];
     assert_eq!(stray_test_comments(&files).len(), 1);
+}
+
+#[test]
+fn boxed_variants_flagged() {
+    for line in [
+        "fn f() -> Box<dyn std::error::Error> {",
+        "fn f() -> Box<dyn core::error::Error> {",
+        "fn f() -> Box<dyn std::error::Error + Send + Sync> {",
+        "fn f() -> Box<dyn core::error::Error + Send + Sync + 'static> {",
+        "fn f() -> ::Box<dyn std::error::Error> {",
+        "fn f() -> std::boxed::Box<dyn std::error::Error> {",
+        "fn f() -> alloc::boxed::Box<dyn core::error::Error + Send> {",
+        "fn f() -> Box < dyn std :: error :: Error > {",
+        "fn f(x: Box<dyn ::std::error::Error>) {",
+        "type Alias = Box<dyn std::error::Error>;",
+    ] {
+        let files = vec![test_file("src/a.rs", &[line])];
+        assert_eq!(boxed_error(&files).len(), 1, "{line} flags");
+    }
+}
+
+#[test]
+fn boxed_lookalikes_silent() {
+    for line in [
+        "fn f() -> Box<dyn Error> {",
+        "fn f() -> Box<dyn MyError> {",
+        "fn f() -> Box<u32> {",
+        "fn f() -> MyBox<dyn std::error::Error> {",
+        "fn f() -> foo::Box<dyn std::error::Error> {",
+        "fn f() -> Box<dyn std::error::ErrorFoo> {",
+        "let s = \"Box<dyn std::error::Error>\";",
+        "fn f() {} // Box<dyn std::error::Error>",
+        "/// Box<dyn std::error::Error>",
+    ] {
+        let files = vec![test_file("src/a.rs", &[line])];
+        assert!(boxed_error(&files).is_empty(), "{line} stays silent");
+    }
+    let raw = vec![test_file(
+        "src/a.rs",
+        &["let q = r#\"", "Box<dyn std::error::Error>", "\"#;"],
+    )];
+    assert!(boxed_error(&raw).is_empty(), "raw interiors stay silent");
+}
+
+#[test]
+fn boxed_exempts_tests_and_bins() {
+    for path in ["tests/x.rs", "src/main.rs", "src/bin/tool.rs"] {
+        let files = vec![test_file(path, &["fn f() -> Box<dyn std::error::Error> {"])];
+        assert!(boxed_error(&files).is_empty(), "{path} stays silent");
+    }
+    let benches = vec![test_file(
+        "benches/b.rs",
+        &["fn f() -> Box<dyn std::error::Error> {"],
+    )];
+    assert_eq!(boxed_error(&benches).len(), 1, "benches stay library-like");
+    let gated = vec![test_file(
+        "src/a.rs",
+        &[
+            "#[cfg(test)]",
+            "mod tests {",
+            "    fn f() -> Box<dyn std::error::Error> {",
+            "}",
+        ],
+    )];
+    assert!(boxed_error(&gated).is_empty(), "cfg-test stays silent");
 }

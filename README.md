@@ -25,6 +25,7 @@ workspace scope is the shared git toplevel.
 | --- | --- |
 | `anyhow_leak` | Anyhow in public API; library uses typed thiserror enums. |
 | `anyhow_site` | Anyhow outside tests and binaries; library uses typed errors. |
+| `boxed_error` | Boxed dyn Error in libraries, including `as`-aliased and plain-import spellings; use typed thiserror enums instead. |
 | `builder_pattern_hits` | Widget builders without `css_classes` and `tooltip_text`, redundant focus restatements (`.can_focus(true)`; `.can_focus(false)` where the widget init already disables focus); direct construction or post-build setters; use the builder pattern instead, or `glib::Object::builder::<T>()` for types without a generated builder. |
 | `circular_deps` | Circular module dependencies outside parent-child aggregation; split shared items into a separate module instead. |
 | `clone_check` | Copy-paste clones across sources; ignore duplicates that are only import blocks. |

@@ -3,7 +3,7 @@
 //! Three focused lints replace the former whole-file exemption:
 //! public-API leaks, wrong-location use, and missing error context.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, hash::BuildHasher};
 
 use crate::{
     gating::gated_stems,
@@ -69,18 +69,25 @@ fn gated_file_mod(lines: &[String], i: usize) -> Option<String> {
 }
 
 /// True if `file` is gated behind a cfg-test file-module declaration.
-fn is_stem_gated(file: &SourceFile, stems: &HashSet<String>) -> bool {
+fn is_stem_gated<S>(file: &SourceFile, stems: &HashSet<String, S>) -> bool
+where
+    S: BuildHasher,
+{
     let stem = file.path.rsplit('/').next().unwrap_or(&file.path);
     stems.contains(stem.strip_suffix(".rs").unwrap_or(stem))
 }
 
 /// Non-test line ranges for `file`.
-fn live_ranges(file: &SourceFile) -> Vec<(usize, usize)> {
+pub fn live_ranges(file: &SourceFile) -> Vec<(usize, usize)> {
     test_ranges(&file.lines, anyhow_gap)
 }
 
 /// True if `file` needs no boundary scan at all.
-fn is_fully_exempt(file: &SourceFile, stems: &HashSet<String>) -> bool {
+#[must_use]
+pub fn is_fully_exempt<S>(file: &SourceFile, stems: &HashSet<String, S>) -> bool
+where
+    S: BuildHasher,
+{
     anyhow_exempt_path(&file.path) || is_stem_gated(file, stems) || whole_file_gated(&file.lines)
 }
 
