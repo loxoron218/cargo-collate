@@ -89,5 +89,5 @@ workspace scope is the shared git toplevel.
 | `unnecessary_test_mod_docs` | Unnecessary docs on private test modules; keep mod tests undocumented. |
 | `unnecessary_types` | Unnecessary type definitions; aliases removable warning-free at every use site never require them. Complements `clippy::type_complexity`. |
 | `unstructured_tracing` | Unstructured tracing; use fields for structured data, never interpolated strings. |
-| `spacing_scale` | Spacing off the 6px scale (6/12/18/24/30); snap spacing and margin arguments plus inline `px` to the nearest scale step. |
+| `spacing_scale` | Spacing off the 6px scale (multiple of 6); snap spacing and margin arguments plus inline `px` to the nearest multiple of 6. |
 | `ui_file_hits` | Declarative UI/CSS files or string-literal references; build widgets programmatically with `css_classes` instead. |

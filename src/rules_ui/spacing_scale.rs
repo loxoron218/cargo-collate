@@ -22,9 +22,6 @@ use crate::{
 /// Crates whose word marks a file as widget-building UI code.
 const UI_CRATES: [&str; 4] = ["gtk", "gtk4", "libadwaita", "adw"];
 
-/// Allowed spacing steps on the 6px scale.
-const SCALE: [i32; 5] = [6, 12, 18, 24, 30];
-
 /// True if `value` sits on the 6px scale.
 ///
 /// # Arguments
@@ -33,9 +30,9 @@ const SCALE: [i32; 5] = [6, 12, 18, 24, 30];
 ///
 /// # Returns
 ///
-/// * `bool` - True for `6/12/18/24/30`.
-fn on_scale(value: i32) -> bool {
-    SCALE.contains(&value)
+/// * `bool` - True for positive multiples of 6.
+const fn on_scale(value: i32) -> bool {
+    value > 0 && value.rem_euclid(6) == 0
 }
 
 /// True if `file` builds UI widgets.
@@ -99,6 +96,26 @@ mod tests {
         assert!(
             spacing_scale_hits(&files).is_empty(),
             "on-scale stays silent"
+        );
+    }
+
+    #[test]
+    fn large_multiples_stay_silent() {
+        let files = vec![test_file(
+            "src/a.rs",
+            &[
+                "use gtk::Box;",
+                "fn f() {",
+                "    let b = Box::new(Vertical, 36);",
+                "    b.set_spacing(42);",
+                "    b.set_margin_top(48);",
+                "    let css = \"margin: 36px; gap: 42px;\";",
+                "}",
+            ],
+        )];
+        assert!(
+            spacing_scale_hits(&files).is_empty(),
+            "large multiples of 6 stay silent"
         );
     }
 
