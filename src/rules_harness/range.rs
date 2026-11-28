@@ -1,4 +1,4 @@
-//! Test-range scanning for cfg-test modules.
+//! Test-range scanning for cfg-test blocks.
 
 use crate::lexer::{
     cfg_marker::is_real_cfg_line,
@@ -249,9 +249,11 @@ fn spanning_brace_delta(state: &mut SpanState, line: &str) -> i32 {
     delta
 }
 
-/// Test-module range starting at `i`, if any.
+/// Test-block range starting at `i`, if any.
 ///
 /// Returns zero-based start and end spans; `gap` skips filler lines.
+/// Any bodied item (`mod`, `impl`, `fn`, ...) counts; file gates
+/// (`mod foo;`) and gated `use` imports stay excluded.
 fn test_range_from(lines: &[String], i: usize, gap: fn(&str) -> bool) -> Option<(usize, usize)> {
     if lines.get(i).is_none_or(|line| !is_real_cfg_line(line)) {
         return None;
@@ -264,8 +266,8 @@ fn test_range_from(lines: &[String], i: usize, gap: fn(&str) -> bool) -> Option<
         }
     }
     if j >= lines.len()
-        || lines.get(j).is_none_or(|line| !has_word(line, "mod"))
         || lines.get(j).is_none_or(|line| !line.contains('{'))
+        || lines.get(j).is_some_and(|line| has_word(line, "use"))
     {
         return None;
     }
@@ -282,7 +284,7 @@ fn test_range_from(lines: &[String], i: usize, gap: fn(&str) -> bool) -> Option<
     Some((j, k))
 }
 
-/// Test-module ranges as zero-based spans.
+/// Test-block ranges as zero-based spans.
 pub fn test_ranges(lines: &[String], gap: fn(&str) -> bool) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut i = 0;

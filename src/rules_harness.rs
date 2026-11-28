@@ -50,7 +50,7 @@ pub fn check_test_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "Files with more than one inline cfg-test module; one mod tests per file.",
+        "Files with more than one inline cfg-test block; one mod tests per file.",
         &multi_cfg_files(files),
     );
     fail |= show(

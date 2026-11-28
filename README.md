@@ -58,7 +58,7 @@ workspace scope is the shared git toplevel.
 | `mixed_import_groups` | Mixed import groups; separate `std`, external, self-package, and `crate` blocks with blank lines, unconditional then `cfg` sub-blocks inside one block. Complements `group_imports = "StdExternalCrate"` in `rustfmt.toml`. |
 | `mixed_mod_groups` | Mixed mod groups; separate `macro_use`, ordinary, and `cfg(test)` blocks with blank lines. |
 | `module_order` | Module order with tests at bottom; keep declarations at top with actual tests. |
-| `multi_cfg_files` | Files with more than one inline cfg-test module; one `mod tests` per file. |
+| `multi_cfg_files` | Files with more than one inline cfg-test block; one `mod tests` per file. |
 | `ungated_test_modules` | Top-level test code without a parent cfg(test) gate; gate this module from the parent instead. |
 | `parent_hits` | Parent-module paths; prefer crate-relative imports. |
 | `path_include_hits` | Path attributes and include macros; use standard module declarations instead. |

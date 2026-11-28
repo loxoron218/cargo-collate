@@ -6,11 +6,11 @@ use crate::{
     scan::SourceFile,
 };
 
-/// Files declaring more than one inline cfg-test module.
+/// Files declaring more than one inline cfg-test block.
 ///
-/// Gated file declarations (`#[cfg(test)] mod foo;`) stay unlimited; only
-/// bodied suites count, so delegated test files never trip the single-suite
-/// rule.
+/// Gated file declarations (`#[cfg(test)] mod foo;`) and gated imports stay
+/// unlimited; only bodied items (`mod`, `impl`, `fn`, ...) count, so
+/// delegated test files never trip the single-suite rule.
 ///
 /// # Arguments
 ///
@@ -69,6 +69,25 @@ mod tests {
     }
 
     #[test]
+    fn multi_cfg_counts_impl_blocks() {
+        let files = vec![test_file(
+            "src/a.rs",
+            &[
+                "#[cfg(test)]",
+                "impl Foo {",
+                "}",
+                "#[cfg(test)]",
+                "impl Bar {",
+                "}",
+                "#[cfg(test)]",
+                "mod tests {",
+                "}",
+            ],
+        )];
+        assert_eq!(multi_cfg_files(&files), vec!["src/a.rs: 3".to_owned()]);
+    }
+
+    #[test]
     fn multi_cfg_allows_file_gates() {
         let files = vec![
             test_file(
@@ -90,6 +109,16 @@ mod tests {
                     "}",
                     "#[cfg(test)]",
                     "mod helper;",
+                ],
+            ),
+            test_file(
+                "src/c.rs",
+                &[
+                    "#[cfg(test)]",
+                    "mod tests {",
+                    "}",
+                    "#[cfg(test)]",
+                    "use foo::{bar};",
                 ],
             ),
         ];
