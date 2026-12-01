@@ -19,6 +19,7 @@ CLIs).
 The `README.md` lints table is the single source of truth for lint names and rule text.
 
 - `src/main.rs` — binary entry, exit codes 0/1/2, and rule aggregation
+- `src/driver.rs` — grouped rule checks (name, path, layout, UI) over loaded sources
 - `src/scan.rs` + `src/scan/` — process runners, file discovery (`rg --files`) and loading
 - `src/gating.rs` — shared cfg-test gating helpers
 - `src/lexer.rs` + `src/lexer/` — comment/string lexing, markers, qualified paths, visibility

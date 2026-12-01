@@ -6,10 +6,87 @@
 
 use std::{
     env::args_os,
+    error::Error,
     ffi::OsString,
-    io::{Write, stderr},
-    process::Command,
+    fmt::{Display, Formatter, Result},
+    io::{Error as IoError, Write, stderr},
+    process::{Command, ExitCode},
 };
+
+use crate::{
+    rules_simple::pins::PinCause,
+    scan::{
+        CloneExit::{Code, Signal},
+        Warning::{self, CloneLossy, CloneSpawn, CloneStatus},
+    },
+};
+
+/// Fatal environment or output failure; maps to exit code 2.
+///
+/// Best-effort scan warnings never use this type; they render as a findings
+/// section instead so a degraded scan still exits clean when no rule hits.
+#[derive(Debug)]
+pub enum Fatal {
+    /// Command-line arguments were given; the tool takes none.
+    Usage,
+    /// Required helper binary missing from `PATH`.
+    MissingTool(&'static str),
+    /// No scan roots discovered.
+    NoScanDirs,
+    /// Pin trial could not reach a verdict; holds the reason.
+    PinInconclusive(PinCause),
+    /// Buffered findings could not be written to stdout.
+    Stdout(IoError),
+}
+
+impl Display for Fatal {
+    /// Formats the fatal error for stderr reporting.
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+        match self {
+            Self::Usage => write!(f, "usage: cargo collate (no arguments)"),
+            Self::MissingTool(tool) => write!(
+                f,
+                "ERROR: required tool `{tool}` not found in PATH (install it and rerun)"
+            ),
+            Self::NoScanDirs => write!(
+                f,
+                "ERROR: no scan dirs found (tried `.`; run from a workspace root)"
+            ),
+            Self::PinInconclusive(cause) => {
+                write!(f, "ERROR: pin trial check inconclusive ({cause})")
+            }
+            Self::Stdout(source) => write!(f, "ERROR: failed to write stdout: {source}"),
+        }
+    }
+}
+
+impl Error for Fatal {
+    /// Returns the I/O cause or the inconclusive pin reason.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::PinInconclusive(cause) => Some(cause),
+            Self::Stdout(source) => Some(source),
+            Self::Usage | Self::MissingTool(_) | Self::NoScanDirs => None,
+        }
+    }
+
+    /// Deprecated description hook; kept for the denied missing-method lint.
+    fn description(&self) -> &'static str {
+        "collate fatal error"
+    }
+
+    /// Deprecated cause hook; forwards to `source`.
+    fn cause(&self) -> Option<&dyn Error> {
+        self.source()
+    }
+}
+
+impl From<IoError> for Fatal {
+    /// Wraps a stdout write failure.
+    fn from(source: IoError) -> Self {
+        Self::Stdout(source)
+    }
+}
 
 /// Append one rule section to `output`; returns true when it hit.
 pub fn show(output: &mut String, title: &str, hits: &[String]) -> bool {
@@ -26,14 +103,13 @@ pub fn show(output: &mut String, title: &str, hits: &[String]) -> bool {
     true
 }
 
-/// Report misuse on standard error; returns process code 2.
-#[must_use]
-pub fn report_misuse(message: &str) -> i32 {
+/// Report a fatal failure on standard error; returns exit code 2.
+pub fn report_fatal(error: &Fatal) -> ExitCode {
     let mut handle = stderr().lock();
-    if writeln!(handle, "{message}").is_err() {
-        return 2;
+    if writeln!(handle, "{error}").is_err() {
+        return ExitCode::from(2);
     }
-    2
+    ExitCode::from(2)
 }
 
 /// Keep only clone sections before the details table.
@@ -57,14 +133,24 @@ fn clone_sections(output: &str) -> Vec<String> {
     kept
 }
 
-/// Run the clone detector; returns findings with failed flag.
+/// Run the clone detector; returns findings, warnings, and failure flag.
 ///
+/// Detector crashes and undecodable output surface as warnings so a broken
+/// helper never fails the scan on its own; only parsed clone sections fail.
 /// Skips `target/` and `vendor/` explicitly since `jscpd` ignores
 /// `.gitignore`, unlike `rg`.
+///
+/// # Arguments
+///
+/// * `dirs` - Scan roots to check.
+///
+/// # Returns
+///
+/// * `(Vec<String>, Vec<Warning>, bool)` - Findings, warnings, and true when clones were found.
 #[must_use]
-pub fn clone_check(dirs: &[String]) -> (Vec<String>, bool) {
+pub fn clone_check(dirs: &[String]) -> (Vec<String>, Vec<Warning>, bool) {
     let mut cmd = Command::new("jscpd");
-    let result = cmd
+    let output = match cmd
         .arg("--format")
         .arg("rust")
         .arg("--no-colors")
@@ -75,18 +161,27 @@ pub fn clone_check(dirs: &[String]) -> (Vec<String>, bool) {
         .arg("--ignore")
         .arg("**/target/**,**/vendor/**")
         .args(dirs)
-        .output();
-    match result {
-        Err(_) => (
-            vec!["ERROR: failed to execute clone detector".to_owned()],
-            true,
-        ),
-        Ok(out) => {
-            let findings = clone_sections(&String::from_utf8_lossy(&out.stdout));
-            let failed = !out.status.success() || !findings.is_empty();
-            (findings, failed)
+        .output()
+    {
+        Ok(out) => out,
+        Err(source) => return (Vec::new(), vec![CloneSpawn(source)], false),
+    };
+    let text = match String::from_utf8(output.stdout) {
+        Ok(text) => text,
+        Err(broken) => {
+            let lossy = String::from_utf8_lossy(broken.as_bytes()).into_owned();
+            let findings = clone_sections(&lossy);
+            let failed = !findings.is_empty();
+            return (findings, vec![CloneLossy], failed);
         }
+    };
+    let findings = clone_sections(&text);
+    if findings.is_empty() && !output.status.success() {
+        let exit = output.status.code().map_or(Signal, Code);
+        return (Vec::new(), vec![CloneStatus(exit)], false);
     }
+    let failed = !findings.is_empty();
+    (findings, Vec::new(), failed)
 }
 
 /// User arguments after the binary and cargo subcommand names.
@@ -106,18 +201,101 @@ pub fn user_args() -> Vec<OsString> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeSet, fs::read_to_string};
+    use std::{
+        collections::BTreeSet,
+        error::Error,
+        fs::read_to_string,
+        io::{Error as IoError, ErrorKind::NotFound},
+    };
+
+    use crate::{
+        report::Fatal,
+        rules_simple::pins::{
+            PinCause::{NoCargo, TrialBlocked},
+            StepError,
+        },
+    };
+
+    fn step(detail: &str) -> StepError {
+        StepError {
+            detail: detail.to_owned(),
+            source: None,
+        }
+    }
+
+    #[test]
+    fn pin_inconclusive_reports_cause() {
+        let fatal = Fatal::PinInconclusive(NoCargo);
+        let message = fatal.to_string();
+        assert!(
+            message.starts_with("ERROR: pin trial check inconclusive"),
+            "prefix stays stable: {message}"
+        );
+        assert!(
+            message.contains("cargo not in PATH"),
+            "cause renders: {message}"
+        );
+        let named = Fatal::PinInconclusive(TrialBlocked {
+            name: "alsa".to_owned(),
+            detail: step("trial runner inconclusive"),
+        });
+        assert!(
+            named.to_string().contains("alsa"),
+            "blocked trial names the dependency"
+        );
+    }
+
+    #[test]
+    fn fatal_source_chains_io_and_pin() {
+        assert!(Error::source(&Fatal::Usage).is_none(), "usage has no cause");
+        assert!(
+            Error::source(&Fatal::MissingTool("rg")).is_none(),
+            "missing tool has no cause"
+        );
+        assert!(
+            Error::source(&Fatal::NoScanDirs).is_none(),
+            "missing scan dirs have no cause"
+        );
+        let chained = Fatal::Stdout(IoError::new(NotFound, "closed"));
+        assert!(
+            Error::source(&chained).is_some_and(|cause| {
+                cause
+                    .downcast_ref::<IoError>()
+                    .is_some_and(|io| io.kind() == NotFound)
+            }),
+            "stdout keeps its io cause"
+        );
+        let inconclusive = Fatal::PinInconclusive(TrialBlocked {
+            name: "alsa".to_owned(),
+            detail: step("trial runner inconclusive"),
+        });
+        assert!(
+            Error::source(&inconclusive).is_some(),
+            "pin trial keeps its reason"
+        );
+    }
 
     #[test]
     fn docs_single_source() {
-        let readme_text = read_to_string("README.md").unwrap_or_default();
-        let agents_text = read_to_string("AGENTS.md").unwrap_or_default();
-        let entry_text = read_to_string("src/main.rs").unwrap_or_default();
-        let rules_text = read_to_string("src/rules_harness.rs").unwrap_or_default();
-        let annotation_text = read_to_string("src/annotation_rules.rs").unwrap_or_default();
+        let mut problems: Vec<String> = Vec::new();
+        let mut load = |path: &str| match read_to_string(path) {
+            Ok(text) => text,
+            Err(source) => {
+                problems.push(format!("{path}: {source}"));
+                String::new()
+            }
+        };
+        let readme_text = load("README.md");
+        let agents_text = load("AGENTS.md");
+        let entry_text = load("src/main.rs");
+        let driver_text = load("src/driver.rs");
+        let rules_text = load("src/rules_harness.rs");
+        let annotation_text = load("src/annotation_rules.rs");
+        assert!(problems.is_empty(), "loads failed: {problems:?}");
         assert!(!readme_text.is_empty(), "readme loads");
         assert!(!agents_text.is_empty(), "agents loads");
         assert!(!entry_text.is_empty(), "entry loads");
+        assert!(!driver_text.is_empty(), "driver loads");
         assert!(!rules_text.is_empty(), "rules load");
         assert!(!annotation_text.is_empty(), "annotations load");
         let slugs: Vec<String> = readme_text
@@ -140,7 +318,7 @@ mod tests {
                     .to_owned()
             })
             .collect();
-        let combined = format!("{entry_text}{rules_text}{annotation_text}");
+        let combined = format!("{entry_text}{driver_text}{rules_text}{annotation_text}");
         let mut found: Vec<String> = combined
             .match_indices('&')
             .map(|pair| pair.0)
@@ -179,10 +357,10 @@ mod tests {
             })
             .map(|pair| pair.1)
             .collect();
-        if entry_text.contains("clone_check") {
+        if combined.contains("clone_check") {
             found.push("clone_check".to_owned());
         }
-        if entry_text.contains("unnecessary_pins_hits") {
+        if combined.contains("unnecessary_pins_hits") {
             found.push("unnecessary_pins_hits".to_owned());
         }
         let wired_norm: BTreeSet<String> = found

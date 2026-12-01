@@ -30,13 +30,28 @@ use crate::{
         suite_order::test_helper_order,
     },
     rules_simple::cfg_harness::{cfg_test_files, multi_cfg_files},
-    scan::{SourceFile, load_files},
+    scan::{SourceFile, Warning, load::load_files},
     show,
 };
 
 /// Test-module and error-type rules.
-pub fn check_test_rules(output: &mut String, files: &[SourceFile]) -> bool {
-    let test_sources = load_files(&cfg_test_files(files));
+///
+/// # Arguments
+///
+/// * `output` - Findings buffer to append sections to.
+/// * `files` - Loaded sources under analysis.
+/// * `skips` - Warnings for degraded scan inputs.
+///
+/// # Returns
+///
+/// * `bool` - True when any rule reported findings.
+pub fn check_test_rules(
+    output: &mut String,
+    files: &[SourceFile],
+    skips: &mut Vec<Warning>,
+) -> bool {
+    let (test_sources, skipped) = load_files(&cfg_test_files(files));
+    skips.extend(skipped);
     let mut fail = false;
     fail |= show(
         output,

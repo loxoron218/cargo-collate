@@ -6,18 +6,31 @@
 //! `Cargo.toml` under the current dir, so workspace-excluded crates stay
 //! visible without relying on `cargo metadata`.
 
+/// File content loading with per-file warnings.
+pub mod load;
+
 /// Test-only source-file builders.
 #[cfg(test)]
 pub mod builders;
 
 use std::{
     env::{split_paths, var_os},
-    fs::read_to_string,
+    error::Error,
+    fmt::{Display, Formatter, Result as FmtResult},
+    io::Error as IoError,
     path::Path,
     process::Command,
+    string::FromUtf8Error,
 };
 
-use crate::lexer::literal::stripped_lines;
+/// How the clone detector exited without reporting clones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloneExit {
+    /// Process exited with a status code.
+    Code(i32),
+    /// Process terminated by signal (no status code).
+    Signal,
+}
 
 /// A scanned Cargo manifest with its original lines.
 #[derive(Debug)]
@@ -44,6 +57,100 @@ pub struct SourceFile {
     /// interiors; comments stay intact for comment-aware callers while code
     /// positions cut them as before. Display paths keep using `lines`.
     pub stripped: Vec<String>,
+}
+
+/// Non-fatal scan degradation; renders in the warnings section.
+///
+/// Replaces stringly warnings so callers can match on kind and keep the
+/// I/O cause chain while the rendered text stays byte-identical.
+#[derive(Debug)]
+pub enum Warning {
+    /// `rg` failed to spawn.
+    SearchSpawn(IoError),
+    /// `rg` output was not valid UTF-8; lossy text was scanned.
+    SearchLossy,
+    /// `git rev-parse` failed to spawn.
+    GitSpawn(IoError),
+    /// Git toplevel was not valid UTF-8.
+    GitLossy(FromUtf8Error),
+    /// File could not be read.
+    Unreadable {
+        /// Path exactly as reported by `rg`.
+        path: String,
+        /// Read failure cause.
+        source: IoError,
+    },
+    /// Clone detector failed to spawn.
+    CloneSpawn(IoError),
+    /// Clone detector output was not valid UTF-8.
+    CloneLossy,
+    /// Clone detector exited without clones; holds how it exited.
+    CloneStatus(CloneExit),
+}
+
+impl Display for Warning {
+    /// Formats the warning exactly as the historical `WARNING: …` line.
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::SearchSpawn(source) => {
+                write!(f, "WARNING: failed to execute search `rg`: {source}")
+            }
+            Self::SearchLossy => write!(
+                f,
+                "WARNING: search `rg` output was not valid UTF-8; scanned lossy text."
+            ),
+            Self::GitSpawn(source) => {
+                write!(f, "WARNING: failed to run `git rev-parse`: {source}")
+            }
+            Self::GitLossy(source) => {
+                write!(f, "WARNING: git toplevel was not valid UTF-8: {source}")
+            }
+            Self::Unreadable { path, source } => {
+                write!(f, "WARNING: skipping unreadable file `{path}`: {source}")
+            }
+            Self::CloneSpawn(source) => {
+                write!(f, "WARNING: failed to execute clone detector: {source}")
+            }
+            Self::CloneLossy => write!(
+                f,
+                "WARNING: clone detector output was not valid UTF-8; scanned lossy text."
+            ),
+            Self::CloneStatus(exit) => {
+                let status = match exit {
+                    CloneExit::Code(code) => code.to_string(),
+                    CloneExit::Signal => "signal".to_owned(),
+                };
+                write!(
+                    f,
+                    "WARNING: clone detector exited with status {status} and reported no clones."
+                )
+            }
+        }
+    }
+}
+
+impl Error for Warning {
+    /// Returns the cause for spawn, unreadable, and git decoding warnings.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::SearchSpawn(source) | Self::GitSpawn(source) | Self::CloneSpawn(source) => {
+                Some(source)
+            }
+            Self::Unreadable { source, .. } => Some(source),
+            Self::GitLossy(source) => Some(source),
+            Self::SearchLossy | Self::CloneLossy | Self::CloneStatus(_) => None,
+        }
+    }
+
+    /// Deprecated description hook; kept for the denied missing-method lint.
+    fn description(&self) -> &'static str {
+        "scan warning"
+    }
+
+    /// Deprecated cause hook; forwards to `source`.
+    fn cause(&self) -> Option<&dyn Error> {
+        self.source()
+    }
 }
 
 /// Original and blanked lines with indices for display-preserving scans.
@@ -103,24 +210,6 @@ pub fn discover_roots() -> Vec<String> {
     vec![".".to_owned()]
 }
 
-/// Shared git toplevel for workspace scope, if any.
-///
-/// Every scanned file shares this root so workspace-excluded crates correlate
-/// with members; outside a git checkout the scope stays empty.
-#[must_use]
-pub fn git_root() -> String {
-    Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_or_default(|out| {
-            if out.status.success() {
-                String::from_utf8_lossy(&out.stdout).trim().to_owned()
-            } else {
-                String::new()
-            }
-        })
-}
-
 /// Workspace scope for one scanned `path` under shared `root`.
 ///
 /// Empty paths and empty roots stay empty, keeping the old package-only
@@ -133,22 +222,38 @@ fn scope_for(path: &str, root: &str) -> String {
     }
 }
 
-/// Run `rg` with `args`; returns stdout lines (empty on failure).
-#[must_use]
-pub fn rg_lines(args: &[&str]) -> Vec<String> {
-    Command::new("rg")
-        .args(args)
-        .output()
-        .map_or_default(|out| {
-            String::from_utf8_lossy(&out.stdout)
+/// Run `rg` with `args`; returns stdout lines with warnings.
+///
+/// Spawn and decoding failures surface as warnings while the scan keeps
+/// whatever lines decoded; the exit status stays ignored since `rg` reports
+/// plain non-matches through it.
+///
+/// # Arguments
+///
+/// * `args` - Ripgrep arguments.
+///
+/// # Returns
+///
+/// * `(Vec<String>, Vec<Warning>)` - Stdout lines with warnings.
+pub fn rg_lines(args: &[&str]) -> (Vec<String>, Vec<Warning>) {
+    let output = match Command::new("rg").args(args).output() {
+        Ok(out) => out,
+        Err(source) => return (Vec::new(), vec![Warning::SearchSpawn(source)]),
+    };
+    match String::from_utf8(output.stdout) {
+        Ok(text) => (text.lines().map(str::to_owned).collect(), Vec::new()),
+        Err(broken) => (
+            String::from_utf8_lossy(broken.as_bytes())
                 .lines()
                 .map(str::to_owned)
-                .collect()
-        })
+                .collect(),
+            vec![Warning::SearchLossy],
+        ),
+    }
 }
 
 /// Run `rg` with a base argument list plus scan dirs.
-fn rg_with_dirs(base: &[&str], dirs: &[String]) -> Vec<String> {
+fn rg_with_dirs(base: &[&str], dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
     let owned: Vec<String> = dirs.to_vec();
     let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
     let mut args: Vec<&str> = base.to_vec();
@@ -170,8 +275,8 @@ fn strip_dot_prefix(line: &str) -> &str {
 /// Skips `target/` and `vendor/` explicitly; `rg` already respects
 /// `.gitignore` for the rest. Leading `./` markers stay stripped so paths
 /// read like historical scan-root-relative hits.
-fn rg_listed(glob: &str, dirs: &[String]) -> Vec<String> {
-    rg_with_dirs(
+fn rg_listed(glob: &str, dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
+    let (lines, skips) = rg_with_dirs(
         &[
             "--files",
             "--glob",
@@ -182,11 +287,13 @@ fn rg_listed(glob: &str, dirs: &[String]) -> Vec<String> {
             "!vendor/**",
         ],
         dirs,
-    )
-    .into_iter()
-    .map(|l| strip_dot_prefix(l.trim()).to_owned())
-    .filter(|l| !l.is_empty())
-    .collect()
+    );
+    let listed: Vec<String> = lines
+        .into_iter()
+        .map(|l| strip_dot_prefix(l.trim()).to_owned())
+        .filter(|l| !l.is_empty())
+        .collect();
+    (listed, skips)
 }
 
 /// `rg` source listing for `dirs`.
@@ -197,9 +304,9 @@ fn rg_listed(glob: &str, dirs: &[String]) -> Vec<String> {
 ///
 /// # Returns
 ///
-/// * `Vec<String>` - Rust source paths.
+/// * `(Vec<String>, Vec<Warning>)` - Rust source paths with warnings.
 #[must_use]
-pub fn rg_files(dirs: &[String]) -> Vec<String> {
+pub fn rg_files(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
     rg_listed("*.rs", dirs)
 }
 
@@ -215,14 +322,17 @@ pub fn rg_files(dirs: &[String]) -> Vec<String> {
 ///
 /// # Returns
 ///
-/// * `Vec<String>` - Declarative UI/CSS paths.
+/// * `(Vec<String>, Vec<Warning>)` - Declarative UI/CSS paths with warnings.
 #[must_use]
-pub fn rg_ui_files(dirs: &[String]) -> Vec<String> {
+pub fn rg_ui_files(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
     let mut out = Vec::new();
+    let mut skips = Vec::new();
     for ext in ["ui", "blp", "xml", "css"] {
-        out.extend(rg_listed(&format!("*.{ext}"), dirs));
+        let (found, skipped) = rg_listed(&format!("*.{ext}"), dirs);
+        out.extend(found);
+        skips.extend(skipped);
     }
-    out
+    (out, skips)
 }
 
 /// `rg -n` search with literal (`-F`) or PCRE (`-P`) pattern.
@@ -230,9 +340,19 @@ pub fn rg_ui_files(dirs: &[String]) -> Vec<String> {
 /// Skips `target/` and `vendor/` explicitly; `rg` already respects
 /// `.gitignore` for the rest. Leading `./` markers stay stripped so hit
 /// paths read like historical scan-root-relative hits.
+///
+/// # Arguments
+///
+/// * `flag` - Search mode (`-F` literal or `-P` PCRE).
+/// * `pattern` - Pattern to search.
+/// * `dirs` - Scan roots to search.
+///
+/// # Returns
+///
+/// * `(Vec<String>, Vec<Warning>)` - Hit lines with warnings.
 #[must_use]
-pub fn rg_search(flag: &str, pattern: &str, dirs: &[String]) -> Vec<String> {
-    rg_with_dirs(
+pub fn rg_search(flag: &str, pattern: &str, dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
+    let (lines, skips) = rg_with_dirs(
         &[
             "-n",
             "--glob",
@@ -245,72 +365,28 @@ pub fn rg_search(flag: &str, pattern: &str, dirs: &[String]) -> Vec<String> {
             pattern,
         ],
         dirs,
-    )
-    .into_iter()
-    .map(|l| strip_dot_prefix(&l).to_owned())
-    .collect()
+    );
+    let hits: Vec<String> = lines
+        .into_iter()
+        .map(|l| strip_dot_prefix(&l).to_owned())
+        .collect();
+    (hits, skips)
 }
 
-/// `rg` manifest listing for `dirs`.
+/// `rg` manifest listing for `dirs`; returns paths with warnings.
 #[must_use]
-pub fn rg_manifests(dirs: &[String]) -> Vec<String> {
+pub fn rg_manifests(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
     rg_listed("Cargo.toml", dirs)
 }
 
-/// `rg` clippy-config listing for `dirs`.
+/// `rg` clippy-config listing for `dirs`; returns paths with warnings.
 #[must_use]
-pub fn rg_clippy_toml(dirs: &[String]) -> Vec<String> {
+pub fn rg_clippy_toml(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
     rg_listed("clippy.toml", dirs)
 }
 
-/// `rg` lockfile listing for `dirs`.
+/// `rg` lockfile listing for `dirs`; returns paths with warnings.
 #[must_use]
-pub fn rg_locks(dirs: &[String]) -> Vec<String> {
+pub fn rg_locks(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
     rg_listed("Cargo.lock", dirs)
-}
-
-/// Paths with their readable contents, skipping unreadable files.
-fn texts_of(paths: &[String]) -> Vec<(String, String)> {
-    paths
-        .iter()
-        .filter_map(|path| read_to_string(path).map_or(None, |text| Some((path.clone(), text))))
-        .collect()
-}
-
-/// Read every manifest `path`, skipping unreadable files.
-///
-/// Mirrors `load_files` without Rust lexing since manifests scan as raw
-/// TOML text.
-#[must_use]
-pub fn load_manifests(paths: &[String]) -> Vec<ManifestFile> {
-    texts_of(paths)
-        .into_iter()
-        .map(|(path, text)| ManifestFile {
-            path,
-            lines: text.lines().map(str::to_owned).collect(),
-        })
-        .collect()
-}
-
-/// Read every `path`, skipping unreadable files like the legacy script did.
-///
-/// Every file shares the git toplevel as its workspace scope so excluded
-/// crates correlate with members.
-#[must_use]
-pub fn load_files(paths: &[String]) -> Vec<SourceFile> {
-    let root = git_root();
-    texts_of(paths)
-        .into_iter()
-        .map(|(path, text)| {
-            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
-            let stripped = stripped_lines(&lines);
-            let ws = scope_for(&path, &root);
-            SourceFile {
-                path,
-                ws,
-                lines,
-                stripped,
-            }
-        })
-        .collect()
 }

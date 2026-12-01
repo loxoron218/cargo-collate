@@ -6,11 +6,13 @@
 //! original pin line. Trees that keep resolving the pinned version prove
 //! nothing and stay silent.
 
-use std::{fs::write, path::Path, process::Command};
+use std::{fs::write, path::Path};
 
 use crate::{
     rules_simple::pins::{
         Pin,
+        PinCause::{self, BaselineBlocked, BaselineCompile, TempSetup, TrialBlocked},
+        StepError,
         Trial::{self, CompileFail, Inconclusive, Pass},
         proof::selects_newer,
         tree::{cleanup, copy_tree, temp_root},
@@ -30,87 +32,56 @@ use crate::{
 ///
 /// # Returns
 ///
-/// * `(Vec<String>, bool)` - Hit lines and true when inconclusive.
-#[must_use]
+/// * `Result<Vec<String>, PinCause>` - Hit lines, or the reason trials proved nothing.
+///
+/// # Errors
+///
+/// * `PinCause` - Trials could not reach a verdict.
 pub fn verify_with_runner(
     pins: &[Pin],
     manifests: &[ManifestFile],
     source: &Path,
     runner: &dyn Fn(&Path, &str) -> Trial,
-) -> (Vec<String>, bool) {
+) -> Result<Vec<String>, PinCause> {
     if pins.is_empty() {
-        return (Vec::new(), false);
+        return Ok(Vec::new());
     }
-    let Some(root) = temp_root() else {
-        return (Vec::new(), true);
+    let root = match temp_root() {
+        Ok(root) => root,
+        Err(error) => return Err(TempSetup(error)),
     };
     let base = root.join("base");
-    if !copy_tree(source, &base) {
+    if let Err(error) = copy_tree(source, &base) {
         cleanup(&root);
-        return (Vec::new(), true);
+        return Err(TempSetup(error));
     }
-    if runner(&base, "") != Pass {
-        cleanup(&root);
-        return (Vec::new(), true);
+    match runner(&base, "") {
+        Pass => {}
+        CompileFail => {
+            cleanup(&root);
+            return Err(BaselineCompile);
+        }
+        Inconclusive => {
+            cleanup(&root);
+            return Err(BaselineBlocked(StepError {
+                detail: "baseline cargo check blocked (network, spawn, or resolution failure)"
+                    .to_owned(),
+                source: None,
+            }));
+        }
     }
     let mut hits = Vec::new();
     for pin in pins {
-        if !step_pin(pin, manifests, &base, runner, &mut hits) {
+        if let Err(error) = step_pin(pin, manifests, &base, runner, &mut hits) {
             cleanup(&root);
-            return (Vec::new(), true);
+            return Err(TrialBlocked {
+                name: pin.name.clone(),
+                detail: error,
+            });
         }
     }
     cleanup(&root);
-    (hits, false)
-}
-
-/// Check outcome for `dir` after bumping `name`; empty skips refresh.
-#[must_use]
-pub fn run_check(dir: &Path, name: &str) -> Trial {
-    let current = name.is_empty()
-        || Command::new("cargo")
-            .args(["update", "-p", name])
-            .current_dir(dir)
-            .output()
-            .is_ok_and(|done| done.status.success());
-    if !current {
-        return Inconclusive;
-    }
-    let output = Command::new("cargo")
-        .arg("check")
-        .arg("--all-targets")
-        .current_dir(dir)
-        .output();
-    let Ok(done) = output else {
-        return Inconclusive;
-    };
-    if done.status.success() {
-        return Pass;
-    }
-    if is_fetch_failure(&String::from_utf8_lossy(&done.stderr)) {
-        return Inconclusive;
-    }
-    CompileFail
-}
-
-/// True for stderr markers of network or resolution failures.
-///
-/// Compile errors stay false so necessary pins never flag.
-#[must_use]
-pub fn is_fetch_failure(stderr: &str) -> bool {
-    let lowered = stderr.to_lowercase();
-    [
-        "failed to download",
-        "no matching package",
-        "failed to resolve",
-        "network unreachable",
-        "offline",
-        "could not resolve",
-        "temporary failure",
-        "failed to get",
-    ]
-    .iter()
-    .any(|mark| lowered.contains(mark))
+    Ok(hits)
 }
 
 /// Trial-build one pin relaxed to caret; records a hit when it succeeds.
@@ -130,33 +101,49 @@ pub fn is_fetch_failure(stderr: &str) -> bool {
 ///
 /// # Returns
 ///
-/// * `bool` - False only when the trial proved inconclusive.
+/// * `Result<(), StepError>` - Unit, or the blocking reason.
+///
+/// # Errors
+///
+/// * `StepError` - Blocking step with its cause.
 fn step_pin(
     pin: &Pin,
     manifests: &[ManifestFile],
     base: &Path,
     runner: &dyn Fn(&Path, &str) -> Trial,
     hits: &mut Vec<String>,
-) -> bool {
+) -> Result<(), StepError> {
     let Some(original) = manifest_lines(manifests, &pin.path) else {
-        return false;
+        return Err(StepError {
+            detail: format!("manifest `{}` not loaded", pin.path),
+            source: None,
+        });
     };
     let Some(pinned) = pinned_version(original, pin) else {
-        return true;
+        return Ok(());
     };
     let Some(bumped) = bumped_lines(original, pin) else {
-        return true;
+        return Ok(());
     };
     let target = base.join(&pin.path);
-    if write(&target, bumped.join("\n")).is_err() {
-        return false;
+    if let Err(source) = write(&target, bumped.join("\n")) {
+        return Err(StepError {
+            detail: format!("write {}", target.display()),
+            source: Some(source),
+        });
     }
     let outcome = runner(base, &pin.name);
-    if write(&target, original.join("\n")).is_err() {
-        return false;
+    if let Err(source) = write(&target, original.join("\n")) {
+        return Err(StepError {
+            detail: format!("restore {}", target.display()),
+            source: Some(source),
+        });
     }
     if outcome == Inconclusive {
-        return false;
+        return Err(StepError {
+            detail: "trial runner inconclusive (network, spawn, or resolution failure)".to_owned(),
+            source: None,
+        });
     }
     if outcome == Pass
         && selects_newer(base, &pin.name, &pinned)
@@ -165,7 +152,7 @@ fn step_pin(
         let number = pin.start.saturating_add(1);
         hits.push(format!("{}:{number}:{line}", pin.path));
     }
-    true
+    Ok(())
 }
 
 /// Original lines for `path`, if loaded.
@@ -187,8 +174,9 @@ mod tests {
     use crate::{
         rules_simple::pins::{
             Pin,
+            PinCause::{BaselineBlocked, BaselineCompile, TrialBlocked},
             Trial::{self, CompileFail, Inconclusive, Pass},
-            trial::{is_fetch_failure, verify_with_runner},
+            trial::verify_with_runner,
         },
         scan::{ManifestFile, builders::test_manifest},
     };
@@ -219,8 +207,8 @@ mod tests {
 
     fn baseline_ok(then: Trial) -> impl Fn(&Path, &str) -> Trial {
         move |dir: &Path, _: &str| {
-            let text = read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
-            trial_answer(&text, None, then)
+            read_to_string(dir.join("Cargo.toml"))
+                .map_or(Inconclusive, |text| trial_answer(&text, None, then))
         }
     }
 
@@ -263,20 +251,11 @@ mod tests {
         drop(remove_dir_all(path));
     }
 
-    #[test]
-    fn fetch_markers_classify() {
-        assert!(
-            is_fetch_failure("error: failed to download alsa v0.12"),
-            "downloads flag"
-        );
-        assert!(
-            is_fetch_failure("error: no matching package found"),
-            "resolution flags"
-        );
-        assert!(
-            !is_fetch_failure("error: could not compile alsa due to 2 errors"),
-            "compile errors stay silent"
-        );
+    fn bumped_trial(dir: &Path, seen: &AtomicBool) -> Trial {
+        let outcome = read_to_string(dir.join("Cargo.toml"))
+            .map_or(Inconclusive, |text| trial_answer(&text, Some(seen), Pass));
+        maybe_advance_lock(dir, seen);
+        outcome
     }
 
     #[test]
@@ -287,16 +266,12 @@ mod tests {
         let Some(src) = src else { return };
         let (manifests, pins) = pin_case(entry);
         let bumped_seen = AtomicBool::new(false);
-        let runner = |dir: &Path, _: &str| {
-            let text = read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
-            let outcome = trial_answer(&text, Some(&bumped_seen), Pass);
-            maybe_advance_lock(dir, &bumped_seen);
-            outcome
-        };
-        let (hits, error) = verify_with_runner(&pins, &manifests, &src, &runner);
+        let runner = |dir: &Path, _: &str| bumped_trial(dir, &bumped_seen);
+        let result = verify_with_runner(&pins, &manifests, &src, &runner);
         scrub(&src);
-        assert_eq!(hits.len(), 1, "bumped success flags");
-        assert!(!error, "success never errors");
+        let failed = result.is_err();
+        assert!(!failed, "success never errors");
+        assert_eq!(result.unwrap_or_default().len(), 1, "bumped success flags");
         assert!(bumped_seen.load(Relaxed), "trials bump");
     }
 
@@ -308,13 +283,17 @@ mod tests {
         let Some(src) = src else { return };
         let (manifests, pins) = pin_case(entry);
         let runner = |dir: &Path, _: &str| {
-            let text = read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
-            trial_answer(&text, None, Pass)
+            read_to_string(dir.join("Cargo.toml"))
+                .map_or(Inconclusive, |text| trial_answer(&text, None, Pass))
         };
-        let (hits, error) = verify_with_runner(&pins, &manifests, &src, &runner);
+        let result = verify_with_runner(&pins, &manifests, &src, &runner);
         scrub(&src);
-        assert!(hits.is_empty(), "same-version passes never flag");
-        assert!(!error, "same-version passes never error");
+        let failed = result.is_err();
+        assert!(!failed, "same-version passes never error");
+        assert!(
+            result.unwrap_or_default().is_empty(),
+            "same-version passes never flag"
+        );
     }
 
     #[test]
@@ -325,10 +304,14 @@ mod tests {
         let Some(src) = src else { return };
         let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
         let runner = baseline_ok(CompileFail);
-        let (hits, error) = verify_with_runner(&pins, &manifests, &src, &runner);
+        let result = verify_with_runner(&pins, &manifests, &src, &runner);
         scrub(&src);
-        assert!(hits.is_empty(), "necessary pins stay silent");
-        assert!(!error, "compile failure never errors");
+        let failed = result.is_err();
+        assert!(!failed, "compile failure never errors");
+        assert!(
+            result.unwrap_or_default().is_empty(),
+            "necessary pins stay silent"
+        );
     }
 
     #[test]
@@ -339,9 +322,61 @@ mod tests {
         let Some(src) = src else { return };
         let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
         let runner = baseline_ok(Inconclusive);
-        let (_, error) = verify_with_runner(&pins, &manifests, &src, &runner);
+        let failed = verify_with_runner(&pins, &manifests, &src, &runner).is_err();
         scrub(&src);
-        assert!(error, "blocked trials error");
+        assert!(failed, "blocked trials error");
+    }
+
+    #[test]
+    fn baseline_compile_reports_compile() {
+        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
+        let src = fixture("baseline-compile", manifest);
+        assert!(src.is_some(), "fixture setup");
+        let Some(src) = src else { return };
+        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
+        let runner = |_: &Path, _: &str| CompileFail;
+        let result = verify_with_runner(&pins, &manifests, &src, &runner);
+        scrub(&src);
+        assert!(
+            matches!(result, Err(BaselineCompile)),
+            "broken baseline reports compile failure"
+        );
+    }
+
+    #[test]
+    fn baseline_blocked_reports_reason() {
+        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
+        let src = fixture("baseline-blocked", manifest);
+        assert!(src.is_some(), "fixture setup");
+        let Some(src) = src else { return };
+        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
+        let runner = |_: &Path, _: &str| Inconclusive;
+        let result = verify_with_runner(&pins, &manifests, &src, &runner);
+        scrub(&src);
+        assert!(
+            matches!(result, Err(BaselineBlocked(detail)) if !detail.detail.is_empty()),
+            "blocked baseline keeps its reason"
+        );
+    }
+
+    #[test]
+    fn blocked_trial_names_pin_with_detail() {
+        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
+        let src = fixture("blocked-detail", manifest);
+        assert!(src.is_some(), "fixture setup");
+        let Some(src) = src else { return };
+        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
+        let runner = baseline_ok(Inconclusive);
+        let result = verify_with_runner(&pins, &manifests, &src, &runner);
+        scrub(&src);
+        assert!(
+            matches!(
+                result,
+                Err(TrialBlocked { name, detail })
+                    if name == "alsa" && !detail.to_string().is_empty()
+            ),
+            "blocked trial keeps pin name and reason"
+        );
     }
 
     #[test]
@@ -351,9 +386,10 @@ mod tests {
             seen.store(true, Relaxed);
             Pass
         };
-        let (hits, error) = verify_with_runner(&[], &[], Path::new("."), &runner);
-        assert!(hits.is_empty(), "no pins stay silent");
-        assert!(!error, "no pins never error");
+        let result = verify_with_runner(&[], &[], Path::new("."), &runner);
+        let failed = result.is_err();
+        assert!(!failed, "no pins never error");
+        assert!(result.unwrap_or_default().is_empty(), "no pins stay silent");
         assert!(!seen.load(Relaxed), "no pins skip trials");
     }
 }
