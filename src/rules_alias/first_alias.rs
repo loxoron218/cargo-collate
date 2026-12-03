@@ -4,8 +4,7 @@
 //! the same scope; the first import stays plain and subsequent colliding
 //! imports carry the alias. Top-level imports group file-wide while imports
 //! inside blocks group per statement, approximating scopes without parsing
-//! them. Configuration-gated imports, `thiserror::Error` (owned by its own
-//! lint), and names colliding with file-local items stay skipped.
+//! them. Configuration-gated imports and names colliding with file-local items stay skipped.
 
 #[cfg(test)]
 mod ordering;
@@ -22,7 +21,6 @@ use crate::{
             is_prelude, resolved_import,
         },
         local_scope::collect_locals,
-        thiserror::is_thiserror_error,
     },
     rules_self_import::expand::expand,
     scan::SourceFile,
@@ -111,9 +109,6 @@ fn indent_depth(lines: &[String], start: usize) -> usize {
 /// Configuration-gated imports live in different compilation worlds, so
 /// source order across gates says nothing about collisions.
 /// Push one expanded path, skipping prelude origins and anonymous imports.
-///
-/// `thiserror::Error` stays skipped since its collisions belong to the
-/// dedicated lint, which pins it plain while this lint orders the rest.
 fn push_entry(
     expanded: &str,
     start: usize,
@@ -122,12 +117,9 @@ fn push_entry(
     stmt: usize,
     ordered: &mut Vec<Entry>,
 ) {
-    let Some((path_part, orig, slot)) = resolved_import(expanded) else {
+    let Some((_, orig, slot)) = resolved_import(expanded) else {
         return;
     };
-    if is_thiserror_error(&path_part) {
-        return;
-    }
     if is_prelude(&orig) {
         return;
     }

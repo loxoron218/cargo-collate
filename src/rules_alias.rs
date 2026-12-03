@@ -9,7 +9,6 @@ pub mod first_alias;
 pub mod import_alias;
 pub mod inconsistent;
 pub mod local_scope;
-pub mod thiserror;
 
 use std::collections::BTreeSet;
 

@@ -4,7 +4,7 @@
 //! aliases in different files; each path keeps a single alias codebase-wide.
 //! Plain imports stay ignored so only aliased names must agree. A forced
 //! alias still spells its name freely, so prelude collisions and local
-//! items stay compared; only anonymous, same-name, `thiserror::Error`, and
+//! items stay compared; only anonymous, same-name, and
 //! configuration-gated imports stay exempt.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +15,6 @@ use crate::{
         collect::{collect_use_stmts, is_ungated, use_body},
         format_hits,
         import_alias::{AliasSlot::Aliased, resolved_import},
-        thiserror::is_thiserror_error,
     },
     rules_self_import::expand::expand,
     scan::SourceFile,
@@ -91,9 +90,6 @@ fn collect_stmt_entries(
         let Some((path_part, orig, slot)) = resolved_import(&expanded) else {
             continue;
         };
-        if is_thiserror_error(&path_part) {
-            continue;
-        }
         let Aliased(alias) = slot else {
             continue;
         };
@@ -327,13 +323,14 @@ mod tests {
             inconsistent_aliases(&same_name).is_empty(),
             "same-name aliases belong to the unnecessary-alias lint"
         );
-        let thiserror = vec![
-            test_file("src/a.rs", &["use thiserror::Error as ThisError;"]),
-            test_file("src/b.rs", &["use thiserror::Error as TError;"]),
+        let foreign = vec![
+            test_file("src/a.rs", &["use my::Error as ThisError;"]),
+            test_file("src/b.rs", &["use my::Error as TError;"]),
         ];
-        assert!(
-            inconsistent_aliases(&thiserror).is_empty(),
-            "thiserror collisions belong to the dedicated lint"
+        assert_eq!(
+            inconsistent_aliases(&foreign).len(),
+            1,
+            "foreign collisions flag"
         );
         let gated = vec![
             test_file(

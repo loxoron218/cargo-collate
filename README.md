@@ -22,9 +22,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 
 | Lint | Rule |
 | --- | --- |
-| `anyhow_leak` | Anyhow in public API; library uses typed thiserror enums. |
-| `anyhow_site` | Anyhow outside tests and binaries; library uses typed errors. |
-| `boxed_error` | Boxed dyn Error in libraries, including `as`-aliased and plain-import spellings; use typed thiserror enums instead. |
+| `boxed_error` | Boxed dyn Error in libraries, including `as`-aliased and plain-import spellings; use typed error enums instead. |
 | `builder_pattern_hits` | Widget builders without `css_classes` and `tooltip_text`, redundant focus restatements (`.can_focus(true)`; `.can_focus(false)` where the widget init already disables focus); direct construction or post-build setters; use the builder pattern instead, or `glib::Object::builder::<T>()` for types without a generated builder. |
 | `circular_deps` | Circular module dependencies outside parent-child aggregation; split shared items into a separate module instead. |
 | `clone_check` | Copy-paste clones across sources; ignore duplicates that are only import blocks. |
@@ -46,7 +44,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `line_comments` | Remove all line comments. |
 | `long_files` | Source files over limit (400 lines); trim unnecessary lines first, split into smaller modules when no longer possible. |
 | `low_log_hits` | Low-level logging; use `info`, `warn`, or `error` for significant events. |
-| `missing_context` | Bare `?` without context, including inline anyhow! errors; use `.context()` or `.with_context()`. |
+| `missing_context` | Bare `?` without context; use `.context()` or `.with_context()`. |
 | `missing_fn_docs` | Functions without attached docs; every fn outside test code needs `///`, std methods exempt. Complements `clippy::missing_docs_in_private_items`. |
 | `missing_errors` | Missing Errors sections; private non-test Result functions require them. Complements `clippy::missing_errors_doc`. |
 | `missing_panics` | Missing Panics sections; private non-test panic-capable functions require them. Complements `clippy::missing_panics_doc`. |
@@ -68,15 +66,12 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `split_mod_doc_hits` | Split module docs; keep `//!` blocks contiguous with `//!` separators, never empty lines. |
 | `self_imports` | Use imports resolving into the file own module; refer to own items directly instead. |
 | `unnecessary_allowed_duplicates` | Stale allowed-duplicate-crates entries with fewer than two versions in Cargo.lock; remove the allow entry. |
-| `std_sync_hits` | Std Mutex/RwLock/Condvar; use parking_lot::Mutex/RwLock/Condvar instead. |
 | `stray_mod_rs` | Nested indexes that are not target roots; use parent indexes instead. |
 | `stray_test_comments` | Stray comments inside cfg-test modules with docs exempt. |
 | `stray_uses` | Stray use after code; keep all use at module top. Complements `clippy::arbitrary_source_item_ordering`. |
 | `test_helper_order` | Helper functions inside mod tests must come before `#[test]` functions. |
 | `test_module_bottom` | Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after. |
-| `test_tracing` | Tracing in test functions; move logging into non-test helpers, or delete markers that anyhow already covers. |
-| `thiserror_alias` | Aliased thiserror::Error; keep thiserror plain and alias the other Error instead. |
-| `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, parking_lot, OnceLock, or Arc instead. |
+| `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, Mutex/RwLock, OnceLock, or Arc instead. |
 | `underscore_idents` | Underscore-prefixed identifiers; use meaningful names instead of discards. |
 | `unnecessary_aliases` | Unnecessary import aliases; remove `as` without conflicts. |
 | `unnecessary_errors` | Unnecessary Errors sections; non-Result items and private test items never require them. Complements `clippy::missing_errors_doc`. |
@@ -87,6 +82,5 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `unnecessary_test_docs` | Comments on private test-module items; shared pub helpers stay documented. |
 | `unnecessary_test_mod_docs` | Unnecessary docs on private test modules; keep mod tests undocumented. |
 | `unnecessary_types` | Unnecessary type definitions; aliases removable warning-free at every use site never require them. Complements `clippy::type_complexity`. |
-| `unstructured_tracing` | Unstructured tracing; use fields for structured data, never interpolated strings. |
 | `spacing_scale` | Spacing off the 6px scale (multiple of 6); snap spacing and margin arguments plus inline `px` to the nearest multiple of 6. |
 | `ui_file_hits` | Declarative UI/CSS files or string-literal references; build widgets programmatically with `css_classes` instead. |

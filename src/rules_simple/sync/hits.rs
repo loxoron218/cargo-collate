@@ -1,10 +1,10 @@
-//! File aggregation for std lock findings.
+//! Shared file aggregation helpers for thread-unsafe findings.
 
 use crate::{
     lexer::marker::cut_line_comment,
     rules_simple::sync::{
-        detect::{has_std_sync_lock, is_ident_byte, is_word_start, skip_ws},
-        locks::{UseBlock, block_std_names, block_thread_names, collect_use_blocks},
+        detect::{is_ident_byte, is_word_start, skip_ws},
+        locks::{UseBlock, block_thread_names, collect_use_blocks},
     },
     scan::SourceFile,
 };
@@ -114,33 +114,6 @@ pub fn has_bare_name(code: &str, name: &str) -> bool {
     false
 }
 
-/// True if `code` uses any imported std lock name bare.
-fn bare_std_use(code: &str, std_names: &[String]) -> bool {
-    std_names.iter().any(|name| has_bare_name(code, name))
-}
-
-/// True if `tail` violates the std lock rule under imported `names`.
-fn line_violates(tail: &str, names: &[String]) -> bool {
-    has_std_sync_lock(tail) || (!names.is_empty() && bare_std_use(tail, names))
-}
-
-/// Std `Mutex`, `RwLock`, and `Condvar` uses; import `parking_lot` equivalents instead.
-#[must_use]
-pub fn std_sync_hits(files: &[SourceFile]) -> Vec<String> {
-    let mut out = Vec::new();
-    for file in files {
-        check_file_std_sync(file, &mut out);
-    }
-    out
-}
-
-/// Append `std` lock findings of one file to `out`.
-fn check_file_std_sync(file: &SourceFile, out: &mut Vec<String>) {
-    let (blocks, per_block) = use_blocks_with_locks(file);
-    let names = collect_names(file, &blocks, per_block, out);
-    check_body_with(file, &blocks, &names, out, line_violates);
-}
-
 /// Blocks and per-block names of one file via `names_of`.
 ///
 /// # Arguments
@@ -161,11 +134,6 @@ pub fn use_blocks_with(
         names.push(names_of(&block.joined));
     }
     (blocks, names)
-}
-
-/// Blocks and per-block std lock names of one file.
-pub fn use_blocks_with_locks(file: &SourceFile) -> (Vec<UseBlock>, Vec<Vec<String>>) {
-    use_blocks_with(file, block_std_names)
 }
 
 /// Blocks and per-block thread-unsafe names of one file.
@@ -212,159 +180,5 @@ pub fn check_body_with(
         if violates(tail, names) {
             push_hit_at(out, file, idx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{rules_simple::sync::hits::std_sync_hits, scan::builders::test_file};
-
-    #[test]
-    fn std_imports_flagged() {
-        for line in [
-            "use std::sync::Mutex;",
-            "use std::sync::RwLock;",
-            "use std::sync::Condvar;",
-            "use std::sync::{Mutex, RwLock};",
-            "use std::sync::{Mutex, Condvar};",
-            "use std::{sync::Mutex};",
-            "use ::std::sync::RwLock;",
-            "use std::sync::Mutex as StdMutex;",
-            "use std::sync::*;",
-        ] {
-            let files = vec![test_file("src/a.rs", &[line])];
-            assert_eq!(std_sync_hits(&files).len(), 1, "{line} flags");
-        }
-    }
-
-    #[test]
-    fn allowed_locks_silent() {
-        let parking = vec![test_file(
-            "src/a.rs",
-            &["use parking_lot::Mutex;", "let m = Mutex::new(1);"],
-        )];
-        assert!(
-            std_sync_hits(&parking).is_empty(),
-            "parking_lot stays silent"
-        );
-        let parking_condvar = vec![test_file(
-            "src/a.rs",
-            &["use parking_lot::Condvar;", "let c = Condvar::new();"],
-        )];
-        assert!(
-            std_sync_hits(&parking_condvar).is_empty(),
-            "parking_lot condvar stays silent"
-        );
-        let tokio = vec![test_file(
-            "src/a.rs",
-            &["use tokio::sync::Mutex;", "let m = Mutex::new(1);"],
-        )];
-        assert!(std_sync_hits(&tokio).is_empty(), "tokio stays silent");
-        let once = vec![test_file(
-            "src/a.rs",
-            &["use std::sync::OnceLock;", "let o = OnceLock::new();"],
-        )];
-        assert!(std_sync_hits(&once).is_empty(), "oncelock stays silent");
-        let bare = vec![test_file("src/a.rs", &["let m: Mutex = Mutex::new(1);"])];
-        assert!(
-            std_sync_hits(&bare).is_empty(),
-            "bare without import stays silent"
-        );
-    }
-
-    #[test]
-    fn bare_names_follow_imports() {
-        let files = vec![test_file(
-            "src/a.rs",
-            &["use std::sync::Mutex;", "let m: Mutex = Mutex::new(1);"],
-        )];
-        assert_eq!(std_sync_hits(&files).len(), 2, "import and use flag");
-        let condvar = vec![test_file(
-            "src/a.rs",
-            &[
-                "use std::sync::Condvar;",
-                "let c: Condvar = Condvar::new();",
-            ],
-        )];
-        assert_eq!(std_sync_hits(&condvar).len(), 2, "condvar flags");
-        let aliased = vec![test_file(
-            "src/a.rs",
-            &[
-                "use std::sync::Mutex as StdMutex;",
-                "let m: StdMutex = StdMutex::new(1);",
-            ],
-        )];
-        assert_eq!(std_sync_hits(&aliased).len(), 2, "alias and use flag");
-        let shadow = vec![test_file(
-            "src/a.rs",
-            &[
-                "use std::sync::Mutex as StdMutex;",
-                "let m: Mutex = Mutex::new(1);",
-            ],
-        )];
-        assert_eq!(std_sync_hits(&shadow).len(), 1, "unaliased bare silent");
-    }
-
-    #[test]
-    fn qualified_other_crates_silent() {
-        let mixed = vec![test_file(
-            "src/a.rs",
-            &[
-                "use std::sync::Mutex;",
-                "let m = parking_lot::Mutex::new(1);",
-            ],
-        )];
-        assert_eq!(std_sync_hits(&mixed).len(), 1, "parking_lot stays silent");
-        let other = vec![test_file(
-            "src/a.rs",
-            &["use std::sync::Mutex;", "let m = foo::Mutex::new(1);"],
-        )];
-        assert_eq!(std_sync_hits(&other).len(), 1, "other paths stay silent");
-        let spaced = vec![test_file(
-            "src/a.rs",
-            &[
-                "use std::sync::RwLock;",
-                "let r = parking_lot :: RwLock :: new(1);",
-            ],
-        )];
-        assert_eq!(std_sync_hits(&spaced).len(), 1, "spaced paths stay silent");
-    }
-
-    #[test]
-    fn multiline_and_qualified_flagged() {
-        let files = vec![test_file(
-            "src/a.rs",
-            &["use std::sync::{", "    Mutex,", "    RwLock,", "};"],
-        )];
-        assert_eq!(std_sync_hits(&files).len(), 1, "multiline flags once");
-        let qualified = vec![test_file(
-            "src/a.rs",
-            &["fn f() {", "    let m = std::sync::Mutex::new(1);", "}"],
-        )];
-        assert_eq!(std_sync_hits(&qualified).len(), 1, "qualified flags");
-    }
-
-    #[test]
-    fn strings_comments_locals_silent() {
-        let files = vec![test_file(
-            "src/a.rs",
-            &[
-                r#"let s = "std::sync::Mutex";"#,
-                "let x = 1; // use std::sync::Mutex;",
-            ],
-        )];
-        assert!(
-            std_sync_hits(&files).is_empty(),
-            "strings and tails stay silent"
-        );
-        let local = vec![test_file(
-            "src/a.rs",
-            &[
-                "use std::sync::Mutex;",
-                "struct Mutex;",
-                "let m: Mutex = Mutex::new();",
-            ],
-        )];
-        assert_eq!(std_sync_hits(&local).len(), 1, "locals exempt bare uses");
     }
 }

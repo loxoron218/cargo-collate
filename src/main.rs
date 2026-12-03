@@ -43,7 +43,7 @@ use {
         report_fatal, show, user_args,
     },
     rules_harness::check_test_rules,
-    rules_simple::{pins::unnecessary_pins_hits, tracing_harness::test_tracing_hits},
+    rules_simple::pins::unnecessary_pins_hits,
     scan::{
         Warning, discover_roots, have,
         load::{load_files, load_manifests},
@@ -103,12 +103,6 @@ fn run() -> Result<bool, Fatal> {
         check_name_rules(&mut output, &dirs, &files, &mut skips)
     });
     fail |= timed("check_path_rules", || check_path_rules(&mut output, &files));
-    fail |= show(
-        &mut output,
-        "Tracing in test functions; move logging into non-test helpers, or delete markers that \
-         anyhow already covers.",
-        &timed("test_tracing_hits", || test_tracing_hits(&files)),
-    );
     fail |= timed("check_test_rules", || {
         check_test_rules(&mut output, &files, &mut skips)
     });

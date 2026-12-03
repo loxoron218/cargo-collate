@@ -144,10 +144,8 @@ pub enum AliasSlot {
 
 /// Path part, original name, and alias slot for one expanded import.
 ///
-/// Glob origins stay skipped since their aliases obey other rules;
-/// `thiserror::Error` stays included so its dedicated lint keeps
-/// ownership of the skip decision. Prelude origins stay included: a forced
-/// alias still spells its name freely, so consistency applies to it.
+/// Glob origins stay skipped since their aliases obey other rules; prelude origins stay included: a
+/// forced alias still spells its name freely, so consistency applies to it.
 #[must_use]
 pub fn resolved_import(expanded: &str) -> Option<(String, String, AliasSlot)> {
     let (path_part, alias_opt) = split_alias(expanded);

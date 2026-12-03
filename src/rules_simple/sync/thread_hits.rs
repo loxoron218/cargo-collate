@@ -18,7 +18,8 @@ fn line_violates(tail: &str, names: &[String]) -> bool {
     has_thread_unsafe(tail) || (!names.is_empty() && bare_thread_use(tail, names))
 }
 
-/// Thread-unsafe `Cell`, `RefCell`, and `Rc` uses; use atomics, `parking_lot`, or `Arc` instead.
+/// Thread-unsafe `Cell`, `RefCell`, and `Rc` uses; use atomics, `Mutex`/`RwLock`, `OnceLock`, or
+/// `Arc` instead.
 #[must_use]
 pub fn thread_unsafe_hits(files: &[SourceFile]) -> Vec<String> {
     let mut out = Vec::new();
@@ -78,13 +79,13 @@ mod tests {
             thread_unsafe_hits(&oncelock).is_empty(),
             "oncelock stays silent"
         );
-        let parking = vec![test_file(
+        let other_crate = vec![test_file(
             "src/a.rs",
-            &["use parking_lot::Mutex;", "let m = Mutex::new(1);"],
+            &["use other::Mutex;", "let m = Mutex::new(1);"],
         )];
         assert!(
-            thread_unsafe_hits(&parking).is_empty(),
-            "parking_lot stays silent"
+            thread_unsafe_hits(&other_crate).is_empty(),
+            "other crates stay silent"
         );
         let bare = vec![test_file("src/a.rs", &["let c: Cell = Cell::new(1);"])];
         assert!(

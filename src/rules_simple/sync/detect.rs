@@ -1,9 +1,6 @@
-//! Byte matchers for explicit `std::sync` lock paths.
+//! Byte matchers for explicit thread-unsafe type paths.
 
-/// Sync primitives that must come from `parking_lot` instead of `std`.
-pub const SYNC_ITEMS: [&str; 3] = ["Mutex", "RwLock", "Condvar"];
-
-/// Thread-unsafe cell primitives; use atomics, `parking_lot`, or `OnceLock` instead.
+/// Thread-unsafe cell primitives; use atomics, `Mutex`/`RwLock`, or `OnceLock` instead.
 pub const CELL_ITEMS: [&str; 7] = [
     "Cell",
     "RefCell",
@@ -60,42 +57,6 @@ fn match_word(bytes: &[u8], pos: usize, word: &str) -> Option<usize> {
         return None;
     }
     Some(end)
-}
-
-/// True if `std::sync::Mutex`, `RwLock`, or `Condvar` opens at `start`.
-fn parse_std_at(bytes: &[u8], start: usize) -> bool {
-    let Some(after_std) = match_word(bytes, start, "std") else {
-        return false;
-    };
-    let Some(after_first) = expect_colons(bytes, after_std) else {
-        return false;
-    };
-    let Some(after_sync) = match_word(bytes, after_first, "sync") else {
-        return false;
-    };
-    let Some(after_second) = expect_colons(bytes, after_sync) else {
-        return false;
-    };
-    for name in SYNC_ITEMS {
-        if match_word(bytes, after_second, name).is_some() {
-            return true;
-        }
-    }
-    false
-}
-
-/// True if `code` holds an explicit `std::sync` lock path.
-#[must_use]
-pub fn has_std_sync_lock(code: &str) -> bool {
-    let bytes = code.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if is_word_start(bytes, i) && parse_std_at(bytes, i) {
-            return true;
-        }
-        i = i.saturating_add(1);
-    }
-    false
 }
 
 /// True if `root` and `module` open at `start`, returning the index after them.
@@ -159,55 +120,7 @@ pub fn is_word_start(bytes: &[u8], i: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::rules_simple::sync::detect::{has_std_sync_lock, has_thread_unsafe};
-
-    #[test]
-    fn explicit_paths_flagged() {
-        assert!(
-            has_std_sync_lock("let m = std::sync::Mutex::new(1);"),
-            "qualified mutex flags"
-        );
-        assert!(
-            has_std_sync_lock("let r = ::std::sync::RwLock::new(1);"),
-            "leading colons flag"
-        );
-        assert!(
-            has_std_sync_lock("let m = std :: sync :: Mutex::new(1);"),
-            "spaced separators flag"
-        );
-        assert!(
-            has_std_sync_lock("let c = std::sync::Condvar::new();"),
-            "qualified condvar flags"
-        );
-        assert!(
-            !has_std_sync_lock("let m = parking_lot::Mutex::new(1);"),
-            "parking_lot stays silent"
-        );
-        assert!(
-            !has_std_sync_lock("let c = parking_lot::Condvar::new();"),
-            "parking_lot condvar stays silent"
-        );
-        assert!(
-            !has_std_sync_lock("let m = tokio::sync::Mutex::new(1);"),
-            "tokio stays silent"
-        );
-        assert!(
-            !has_std_sync_lock("let o = std::sync::OnceLock::new();"),
-            "oncelock stays silent"
-        );
-        assert!(
-            !has_std_sync_lock("let g = std::sync::MutexGuard::new();"),
-            "guards stay silent"
-        );
-        assert!(
-            !has_std_sync_lock("let mutex = 1;"),
-            "bare words stay silent"
-        );
-        assert!(
-            !has_std_sync_lock("let condvar = 1;"),
-            "lowercase stays silent"
-        );
-    }
+    use crate::rules_simple::sync::detect::has_thread_unsafe;
 
     #[test]
     fn thread_unsafe_paths_flagged() {
@@ -252,8 +165,8 @@ mod tests {
             "oncelock stays silent"
         );
         assert!(
-            !has_thread_unsafe("let c = parking_lot::Mutex::new(1);"),
-            "parking_lot stays silent"
+            !has_thread_unsafe("let m = other::Mutex::new(1);"),
+            "other crates stay silent"
         );
         assert!(
             !has_thread_unsafe("let m = tokio::sync::Mutex::new(1);"),

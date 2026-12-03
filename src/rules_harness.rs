@@ -19,14 +19,9 @@ mod checks;
 
 use crate::{
     rules_harness::{
-        boundary::{anyhow_leak, anyhow_site, missing_context},
-        boxed::boxed_error,
-        inner_gate::inner_test_gates,
-        mod_groups::mixed_mod_groups,
-        order::module_order,
-        parent_gate::ungated_test_modules,
-        stray_comment::stray_test_comments,
-        suite_bottom::test_module_bottom,
+        boundary::missing_context, boxed::boxed_error, inner_gate::inner_test_gates,
+        mod_groups::mixed_mod_groups, order::module_order, parent_gate::ungated_test_modules,
+        stray_comment::stray_test_comments, suite_bottom::test_module_bottom,
         suite_order::test_helper_order,
     },
     rules_simple::cfg_harness::{cfg_test_files, multi_cfg_files},
@@ -81,23 +76,12 @@ pub fn check_test_rules(
     );
     fail |= show(
         output,
-        "Anyhow in public API; library uses typed thiserror enums.",
-        &anyhow_leak(files),
-    );
-    fail |= show(
-        output,
-        "Anyhow outside tests and binaries; library uses typed errors.",
-        &anyhow_site(files),
-    );
-    fail |= show(
-        output,
-        "Boxed dyn Error in libraries; use typed thiserror enums instead.",
+        "Boxed dyn Error in libraries; use typed error enums instead.",
         &boxed_error(files),
     );
     fail |= show(
         output,
-        "Bare ? without context, including inline anyhow! errors; use .context() or \
-         .with_context().",
+        "Bare ? without context; use .context() or .with_context().",
         &missing_context(files),
     );
     fail |= show(

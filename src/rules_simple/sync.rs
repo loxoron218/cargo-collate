@@ -1,4 +1,4 @@
-//! Std sync lock and thread-unsafe cell and rc detectors.
+//! Thread-unsafe cell and rc detectors.
 
 pub mod detect;
 pub mod hits;

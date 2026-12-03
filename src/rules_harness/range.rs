@@ -55,7 +55,7 @@ pub fn stray_gap(line: &str) -> bool {
 ///
 /// Doc lines between marker and module stay allowed.
 #[must_use]
-pub fn anyhow_gap(line: &str) -> bool {
+pub fn lenient_gap(line: &str) -> bool {
     let trimmed = line.trim_start();
     line.trim().is_empty()
         || trimmed.starts_with("///")

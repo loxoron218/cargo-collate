@@ -1,7 +1,7 @@
 //! First-occurrence alias tests.
 //!
-//! Regression coverage for scope approximation, gated imports, local
-//! collisions, and the thiserror division of labor.
+//! Regression coverage for scope approximation, gated imports, and local
+//! collisions.
 
 use crate::{rules_alias::first_alias::first_occurrence_alias, scan::builders::test_file};
 
@@ -221,25 +221,30 @@ fn local_collision_silent() {
 }
 
 #[test]
-fn thiserror_collision_silent() {
-    let files = vec![test_file(
-        "src/a.rs",
-        &["use std::io::Error as IoError;", "use thiserror::Error;"],
-    )];
-    assert!(
-        first_occurrence_alias(&files).is_empty(),
-        "thiserror collisions belong to the dedicated lint"
-    );
+fn external_collisions_flagged() {
+    for lines in [
+        vec!["use std::io::Error as IoError;", "use my::Error;"],
+        vec!["use my::Error as ThisError;", "use foo::Error;"],
+    ] {
+        let files = vec![test_file("src/a.rs", &lines)];
+        let hits = first_occurrence_alias(&files);
+        assert_eq!(hits.len(), 1, "aliased first import flags");
+        assert!(
+            hits.first()
+                .is_some_and(|hit| hit.starts_with("src/a.rs:1:")),
+            "flag points at the first import"
+        );
+    }
 }
 
 #[test]
-fn thiserror_ignored_among_others() {
+fn plain_third_still_flags_first() {
     let files = vec![test_file(
         "src/a.rs",
         &[
             "use foo::Error as FooError;",
             "use bar::Error as BarError;",
-            "use thiserror::Error;",
+            "use baz::Error;",
         ],
     )];
     let hits = first_occurrence_alias(&files);
@@ -248,17 +253,5 @@ fn thiserror_ignored_among_others() {
         hits.first()
             .is_some_and(|hit| hit.starts_with("src/a.rs:1:")),
         "remaining double alias still flags first line"
-    );
-}
-
-#[test]
-fn aliased_thiserror_silent() {
-    let files = vec![test_file(
-        "src/a.rs",
-        &["use thiserror::Error as ThisError;", "use foo::Error;"],
-    )];
-    assert!(
-        first_occurrence_alias(&files).is_empty(),
-        "aliased thiserror belongs to the dedicated lint"
     );
 }

@@ -358,15 +358,10 @@ mod tests {
             .map(|pair| pair.1)
             .collect();
         found.extend(
-            [
-                "clone_check",
-                "long_files",
-                "test_tracing_hits",
-                "unnecessary_pins_hits",
-            ]
-            .into_iter()
-            .filter(|name| combined.contains(name))
-            .map(str::to_owned),
+            ["clone_check", "long_files", "unnecessary_pins_hits"]
+                .into_iter()
+                .filter(|name| combined.contains(name))
+                .map(str::to_owned),
         );
         let wired_norm: BTreeSet<String> = found
             .iter()

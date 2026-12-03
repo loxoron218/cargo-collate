@@ -52,7 +52,7 @@ The `README.md` lints table is the single source of truth for lint names and rul
 - `src/rules_imports.rs` + `src/rules_imports/` — import grouping and placement rules
 - `src/rules_paths.rs` + `src/rules_paths/` — path and variant rules
 - `src/rules_self_import.rs` + `src/rules_self_import/` — own-module import rules
-- `src/rules_simple.rs` + `src/rules_simple/` — text-level hygiene, layout, manifest, naming, sync, and tracing rules
+- `src/rules_simple.rs` + `src/rules_simple/` — text-level hygiene, layout, manifest, naming, and sync rules
 - `src/rules_tests.rs` + `src/rules_tests/` — test-module and error-context rules
 - `src/rules_types.rs` + `src/rules_types/` — type definition rules
 - `src/rules_ui.rs` + `src/rules_ui/` — widget builder and declarative UI rules

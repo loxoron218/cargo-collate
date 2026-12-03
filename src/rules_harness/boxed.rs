@@ -1,11 +1,11 @@
 //! Boxed dyn-error detection for library code.
 //!
 //! Flags `Box<dyn std::error::Error>` and `Box<dyn core::error::Error>`
-//! trait objects with the exact `anyhow_site` exemptions: binaries, test
+//! trait objects with the exact `boxed_error` exemptions: binaries, test
 //! paths, and inline test modules stay silent while `benches/`,
 //! `examples/`, and `build.rs` stay treated as library code. Aliased and
 //! plain-import spellings resolve to the same paths while foreign binders
-//! (`gtk::Box`, `thiserror::Error`) veto the match.
+//! (`gtk::Box` and other foreign binders) veto the match.
 
 use std::collections::BTreeMap;
 
@@ -140,7 +140,7 @@ fn qualified_error_at(chars: &[char], j: usize) -> bool {
 ///
 /// The qualified path wins first so imports never shadow it; a binder mapped
 /// to anything but the canonical error then vetoes, so a foreign `Error`
-/// such as `thiserror::Error` never flags.
+/// never flags.
 fn is_error_at(chars: &[char], j: usize, imports: &BTreeMap<String, ImportKind>) -> bool {
     if qualified_error_at(chars, j) {
         return true;
@@ -229,7 +229,7 @@ fn file_boxed_hits(file: &SourceFile) -> Vec<String> {
 /// Boxed dyn errors outside tests and binary entries.
 ///
 /// Only `tests/`, `src/main.rs`, `src/bin/`, and inline `#[cfg(test)]`
-/// modules stay exempt; library code must use typed `thiserror` enums.
+/// modules stay exempt; library code must use typed error enums.
 /// Imported spellings resolve through the file's ungated `use` statements.
 pub fn boxed_error(files: &[SourceFile]) -> Vec<String> {
     let stems = gated_stems(files);
@@ -289,7 +289,6 @@ mod tests {
     fn boxed_foreign_silent() {
         for lines in [
             vec!["use gtk::Box;", "fn f() -> Box<dyn std::error::Error> {"],
-            vec!["use thiserror::Error;", "fn f() -> Box<dyn Error> {"],
             vec![
                 "use std::error::Error;",
                 "struct Error;",
@@ -324,7 +323,7 @@ mod tests {
         let mixed = vec![test_file(
             "src/a.rs",
             &[
-                "use thiserror::Error;",
+                "use my::Error;",
                 "use std::error::Error as StdError;",
                 "fn f() -> Box<dyn StdError> {",
             ],
@@ -332,7 +331,7 @@ mod tests {
         assert_eq!(
             boxed_error(&mixed).len(),
             1,
-            "aliased error flags beside thiserror"
+            "aliased error flags beside foreign error"
         );
     }
 }

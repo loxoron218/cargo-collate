@@ -9,7 +9,7 @@ use crate::{
     report::{clone_check, show},
     rules_alias::{
         first_alias::first_occurrence_alias, inconsistent::inconsistent_aliases,
-        thiserror::thiserror_alias, unnecessary_aliases,
+        unnecessary_aliases,
     },
     rules_cycles::circular_deps,
     rules_imports::{mixed_import_groups, stray::stray_uses},
@@ -30,8 +30,7 @@ use crate::{
         manifest::stray_mod_rs,
         naming::{collision::duplicate_stems, grouping::generic_dirs},
         num_traits::convert_hits::unnecessary_num_traits_hits,
-        sync::{hits::std_sync_hits, thread_hits::thread_unsafe_hits},
-        tracing::unstructured_tracing_hits,
+        sync::thread_hits::thread_unsafe_hits,
         underscore::underscore_idents,
     },
     rules_ui::{
@@ -167,18 +166,8 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "Unstructured tracing; use fields for structured data, never interpolated strings.",
-        &unstructured_tracing_hits(files),
-    );
-    fail |= show(
-        output,
         "Prelude imports inside gtk family groups; use libadwaita prelude instead.",
         &prelude_groups(files),
-    );
-    fail |= show(
-        output,
-        "Std sync Mutex/RwLock/Condvar; use parking_lot instead.",
-        &std_sync_hits(files),
     );
     fail |= show(
         output,
@@ -187,7 +176,7 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "Thread-unsafe Cell/RefCell/Rc; use Atomics, parking_lot, OnceLock, or Arc instead.",
+        "Thread-unsafe Cell/RefCell/Rc; use Atomics, Mutex/RwLock, OnceLock, or Arc instead.",
         &thread_unsafe_hits(files),
     );
     fail |= show(
@@ -228,11 +217,6 @@ pub fn check_alias_rules(output: &mut String, files: &[SourceFile]) -> bool {
         "Import alias on first occurrence; keep the first import plain and alias subsequent \
          colliding imports instead.",
         &first_occurrence_alias(files),
-    );
-    fail |= show(
-        output,
-        "Aliased thiserror::Error; keep thiserror plain and alias the other Error instead.",
-        &thiserror_alias(files),
     );
     fail
 }

@@ -4,7 +4,7 @@ use crate::{
     lexer::marker::cut_line_comment,
     rules_imports::rank::is_use_start,
     rules_simple::sync::detect::{
-        CELL_ITEMS, CELL_ROOTS, RC_ITEMS, RC_ROOTS, SYNC_ITEMS, is_ident_byte, is_word_start,
+        CELL_ITEMS, CELL_ROOTS, RC_ITEMS, RC_ROOTS, is_ident_byte, is_word_start,
     },
     scan::SourceFile,
 };
@@ -211,62 +211,6 @@ pub fn leaf_alias(leaf: &str) -> Option<String> {
     let alias = alias_split(leaf).1?;
     let name = alias.trim().trim_start_matches("r#");
     (!name.is_empty()).then(|| name.to_owned())
-}
-
-/// True if `segments` name a `std::sync` lock or glob.
-fn is_sync_path(segments: &[String], last: &str) -> bool {
-    segments.len() == 3
-        && segments.first().is_some_and(|head| head.as_str() == "std")
-        && segments.get(1).is_some_and(|mid| mid.as_str() == "sync")
-        && segments.get(2).is_some_and(|tail| tail.as_str() == last)
-}
-
-/// True if `leaf` is a `std::sync::*` glob import.
-fn is_std_glob(leaf: &str) -> bool {
-    is_sync_path(&leaf_segments(leaf), "*")
-}
-
-/// Local name when `leaf` imports a `std` sync item, if any.
-fn std_lock_local(leaf: &str) -> Option<String> {
-    let segments = leaf_segments(leaf);
-    let is_lock = SYNC_ITEMS.iter().any(|name| is_sync_path(&segments, name));
-    if !is_lock {
-        return None;
-    }
-    if let Some(alias) = leaf_alias(leaf) {
-        return Some(alias);
-    }
-    segments.get(2).cloned()
-}
-
-/// Push the std lock name of `leaf` to `out`, if any.
-fn extend_lock_name(leaf: &str, out: &mut Vec<String>) {
-    if let Some(name) = std_lock_local(leaf) {
-        out.push(name);
-    }
-}
-
-/// Push every `SYNC_ITEMS` name to `out` for a glob import.
-fn extend_glob_names(out: &mut Vec<String>) {
-    for name in SYNC_ITEMS {
-        out.push(name.to_owned());
-    }
-}
-
-/// Local lock names a joined `use` statement pulls from `std`.
-#[must_use]
-pub fn block_std_names(joined: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for leaf in expand_use_body(&use_body(joined)) {
-        if is_std_glob(&leaf) {
-            extend_glob_names(&mut out);
-        } else {
-            extend_lock_name(&leaf, &mut out);
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
 }
 
 /// True if `segments` name a thread-unsafe item or glob under cell/rc roots.
