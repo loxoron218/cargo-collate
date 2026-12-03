@@ -1,38 +1,40 @@
 //! Isolated trial builds proving exact pins unnecessary.
 //!
 //! Each candidate pin relaxes to caret inside a throwaway tree copy while
-//! the scanned repo never mutates; only a succeeding `cargo check
-//! --all-targets` that selects a version newer than the pin flags the
-//! original pin line. Trees that keep resolving the pinned version prove
-//! nothing and stay silent.
+//! the scanned repo never mutates. One baseline check guards the template;
+//! workers then shard pins across per-worker copies with per-pin blocks
+//! surfacing as warnings while baseline breakage stays fatal.
 
-use std::{fs::write, path::Path};
+use std::path::Path;
 
 use crate::{
     rules_simple::pins::{
         Pin,
-        PinCause::{self, BaselineBlocked, BaselineCompile, TempSetup, TrialBlocked},
-        StepError,
+        PinCause::{self, BaselineBlocked, BaselineCompile, TempSetup},
+        Runners, StepError,
         Trial::{self, CompileFail, Inconclusive, Pass},
-        proof::selects_newer,
+        cache::shared_target,
+        cargo_check::target_dir,
+        fanout::{run_parallel, run_shard, worker_count},
         tree::{cleanup, copy_tree, temp_root},
-        version::{bumped_lines, pinned_version},
     },
-    scan::ManifestFile,
+    scan::{ManifestFile, Warning},
 };
 
-/// Trial-build every pin in an isolated tree copy.
+/// Trial-build every pin in isolated tree copies.
 ///
 /// # Arguments
 ///
 /// * `pins` - Exact-pin candidates.
 /// * `manifests` - Loaded manifests for original text.
 /// * `source` - Tree to copy for trials.
-/// * `runner` - Trial refresh and build; empty name means baseline check.
+/// * `update` - Lock refresh.
+/// * `check` - Trial build.
 ///
 /// # Returns
 ///
-/// * `Result<Vec<String>, PinCause>` - Hit lines, or the reason trials proved nothing.
+/// * `Result<(Vec<String>, Vec<Warning>), PinCause>` - Ordered hits with per-pin skips, or the
+///   reason trials proved nothing.
 ///
 /// # Errors
 ///
@@ -41,21 +43,24 @@ pub fn verify_with_runner(
     pins: &[Pin],
     manifests: &[ManifestFile],
     source: &Path,
-    runner: &dyn Fn(&Path, &str) -> Trial,
-) -> Result<Vec<String>, PinCause> {
+    update: &(dyn Fn(&Path, &str, &Path) -> Trial + Sync),
+    check: &(dyn Fn(&Path, &Path) -> Trial + Sync),
+) -> Result<(Vec<String>, Vec<Warning>), PinCause> {
     if pins.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let root = match temp_root() {
         Ok(root) => root,
         Err(error) => return Err(TempSetup(error)),
     };
-    let base = root.join("base");
-    if let Err(error) = copy_tree(source, &base) {
+    let template = root.join("template");
+    if let Err(error) = copy_tree(source, &template) {
         cleanup(&root);
         return Err(TempSetup(error));
     }
-    match runner(&base, "") {
+    let target = shared_target(manifests, source).unwrap_or_else(|| target_dir(&template));
+    let runners = Runners { update, check };
+    match (runners.check)(&template, &target) {
         Pass => {}
         CompileFail => {
             cleanup(&root);
@@ -70,95 +75,20 @@ pub fn verify_with_runner(
             }));
         }
     }
-    let mut hits = Vec::new();
-    for pin in pins {
-        if let Err(error) = step_pin(pin, manifests, &base, runner, &mut hits) {
-            cleanup(&root);
-            return Err(TrialBlocked {
-                name: pin.name.clone(),
-                detail: error,
-            });
-        }
-    }
+    let workers = worker_count(pins.len());
+    let outcome = if workers <= 1 {
+        let shard: Vec<(usize, &Pin)> = pins.iter().enumerate().collect();
+        run_shard(&shard, manifests, &template, &target, &runners).map_err(TempSetup)
+    } else {
+        run_parallel(
+            pins, manifests, &root, &template, workers, &target, &runners,
+        )
+    };
     cleanup(&root);
-    Ok(hits)
-}
-
-/// Trial-build one pin relaxed to caret; records a hit when it succeeds.
-///
-/// A hit needs proof, not just a passing build: the relaxed tree must select
-/// a version newer than the pin and compile it. Trees that keep resolving
-/// the pinned version (already newest, or held back by another requirement)
-/// stay silent instead of flagging.
-///
-/// # Arguments
-///
-/// * `pin` - Candidate to relax to caret.
-/// * `manifests` - Loaded manifests for original text.
-/// * `base` - Trial tree to edit and check.
-/// * `runner` - Trial refresh and build for one tree.
-/// * `hits` - Hit lines to extend.
-///
-/// # Returns
-///
-/// * `Result<(), StepError>` - Unit, or the blocking reason.
-///
-/// # Errors
-///
-/// * `StepError` - Blocking step with its cause.
-fn step_pin(
-    pin: &Pin,
-    manifests: &[ManifestFile],
-    base: &Path,
-    runner: &dyn Fn(&Path, &str) -> Trial,
-    hits: &mut Vec<String>,
-) -> Result<(), StepError> {
-    let Some(original) = manifest_lines(manifests, &pin.path) else {
-        return Err(StepError {
-            detail: format!("manifest `{}` not loaded", pin.path),
-            source: None,
-        });
-    };
-    let Some(pinned) = pinned_version(original, pin) else {
-        return Ok(());
-    };
-    let Some(bumped) = bumped_lines(original, pin) else {
-        return Ok(());
-    };
-    let target = base.join(&pin.path);
-    if let Err(source) = write(&target, bumped.join("\n")) {
-        return Err(StepError {
-            detail: format!("write {}", target.display()),
-            source: Some(source),
-        });
-    }
-    let outcome = runner(base, &pin.name);
-    if let Err(source) = write(&target, original.join("\n")) {
-        return Err(StepError {
-            detail: format!("restore {}", target.display()),
-            source: Some(source),
-        });
-    }
-    if outcome == Inconclusive {
-        return Err(StepError {
-            detail: "trial runner inconclusive (network, spawn, or resolution failure)".to_owned(),
-            source: None,
-        });
-    }
-    if outcome == Pass
-        && selects_newer(base, &pin.name, &pinned)
-        && let Some(line) = original.get(pin.start)
-    {
-        let number = pin.start.saturating_add(1);
-        hits.push(format!("{}:{number}:{line}", pin.path));
-    }
-    Ok(())
-}
-
-/// Original lines for `path`, if loaded.
-fn manifest_lines<'a>(manifests: &'a [ManifestFile], path: &str) -> Option<&'a Vec<String>> {
-    let found = manifests.iter().find(|file| file.path.as_str() == path)?;
-    Some(&found.lines)
+    let (mut hits, skips) = outcome?;
+    hits.sort_by_key(|(index, _)| *index);
+    let ordered: Vec<String> = hits.into_iter().map(|(_, hit)| hit).collect();
+    Ok((ordered, skips))
 }
 
 #[cfg(test)]
@@ -174,184 +104,236 @@ mod tests {
     use crate::{
         rules_simple::pins::{
             Pin,
-            PinCause::{BaselineBlocked, BaselineCompile, TrialBlocked},
+            PinCause::{BaselineBlocked, BaselineCompile},
+            Runners, ShardOutcome,
             Trial::{self, CompileFail, Inconclusive, Pass},
+            probe::step_pin,
             trial::verify_with_runner,
         },
-        scan::{ManifestFile, builders::test_manifest},
+        scan::{ManifestFile, Warning::PinSkipped, builders::test_manifest},
     };
 
-    fn advance_lock(dir: &Path) {
-        drop(write(
-            dir.join("Cargo.lock"),
-            "[[package]]\nname = \"alsa\"\nversion = \"0.11.5\"\n",
-        ));
-    }
-
-    fn maybe_advance_lock(dir: &Path, seen: &AtomicBool) {
-        if seen.load(Relaxed) {
-            advance_lock(dir);
-        }
-    }
-
-    fn pin_case(entry: &str) -> (Vec<ManifestFile>, Vec<Pin>) {
-        let manifests = vec![test_manifest("Cargo.toml", &["[dependencies]", entry])];
-        let pins = vec![Pin {
-            path: "Cargo.toml".to_owned(),
-            start: 1,
-            end: 2,
-            name: "alsa".to_owned(),
-        }];
-        (manifests, pins)
-    }
-
-    fn baseline_ok(then: Trial) -> impl Fn(&Path, &str) -> Trial {
-        move |dir: &Path, _: &str| {
-            read_to_string(dir.join("Cargo.toml"))
-                .map_or(Inconclusive, |text| trial_answer(&text, None, then))
-        }
-    }
-
-    fn trial_answer(text: &str, seen: Option<&AtomicBool>, then: Trial) -> Trial {
-        if text.contains("\"=0.11.0\"") {
-            return Pass;
-        }
-        if !text.contains("\"0.11.0\"") {
-            return CompileFail;
-        }
-        if let Some(seen) = seen {
-            seen.store(true, Relaxed);
-        }
-        then
-    }
-
-    fn fixture(name: &str, manifest: &str) -> Option<PathBuf> {
-        let root = temp_dir().join(format!("cargo-collate-pin-test-{}-{name}", id()));
+    fn tree_dir(name: &str, manifest: &str, lock: &str) -> Option<PathBuf> {
+        let root = temp_dir().join(format!("cargo-collate-pin-{name}-{}", id()));
         if root.exists() && remove_dir_all(&root).is_err() {
             return None;
         }
-        if create_dir_all(&root).is_err() {
-            return None;
-        }
-        if write(root.join("Cargo.toml"), manifest).is_err() {
-            return None;
-        }
-        if write(
-            root.join("Cargo.lock"),
-            "[[package]]\nname = \"alsa\"\nversion = \"0.11.0\"\n",
-        )
-        .is_err()
+        if create_dir_all(&root).is_err()
+            || write(root.join("Cargo.toml"), manifest).is_err()
+            || write(root.join("Cargo.lock"), lock).is_err()
         {
             return None;
         }
         Some(root)
     }
 
+    fn single_pin(name: &str) -> Option<(PathBuf, Vec<ManifestFile>, Pin)> {
+        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
+        let lock = "[[package]]\nname = \"alsa\"\nversion = \"0.11.0\"\n";
+        let base = tree_dir(name, manifest, lock)?;
+        let manifests = vec![test_manifest(
+            "Cargo.toml",
+            &["[dependencies]", "alsa = \"=0.11.0\""],
+        )];
+        Some((base, manifests, pin_at("alsa", 1)))
+    }
+
+    fn run_pin(
+        name: &str,
+        update: &(dyn Fn(&Path, &str, &Path) -> Trial + Sync),
+        check: &(dyn Fn(&Path, &Path) -> Trial + Sync),
+    ) -> Option<ShardOutcome> {
+        let (base, manifests, pin) = single_pin(name)?;
+        let mut out = (Vec::new(), Vec::new());
+        let target = base.join("target-shared");
+        let runners = Runners { update, check };
+        let outcome = step_pin(0, &pin, &manifests, &base, &target, &runners, &mut out);
+        assert!(outcome.is_ok(), "{name} trial never errors");
+        scrub(&base);
+        Some(out)
+    }
+
+    fn advance_ok(dir: &Path, _: &str, _: &Path) -> Trial {
+        advance_alsa(dir);
+        Pass
+    }
+
+    fn update_pass(_: &Path, _: &str, _: &Path) -> Trial {
+        Pass
+    }
+
+    fn check_pass(_: &Path, _: &Path) -> Trial {
+        Pass
+    }
+
+    fn check_inconclusive(_: &Path, _: &Path) -> Trial {
+        Inconclusive
+    }
+
     fn scrub(path: &Path) {
         drop(remove_dir_all(path));
     }
 
-    fn bumped_trial(dir: &Path, seen: &AtomicBool) -> Trial {
-        let outcome = read_to_string(dir.join("Cargo.toml"))
-            .map_or(Inconclusive, |text| trial_answer(&text, Some(seen), Pass));
-        maybe_advance_lock(dir, seen);
-        outcome
+    fn pin_at(name: &str, start: usize) -> Pin {
+        Pin {
+            path: "Cargo.toml".to_owned(),
+            start,
+            end: start.saturating_add(1),
+            name: name.to_owned(),
+        }
+    }
+
+    fn advance_alsa(dir: &Path) {
+        drop(write(
+            dir.join("Cargo.lock"),
+            "[[package]]\nname = \"alsa\"\nversion = \"0.11.5\"\n",
+        ));
+    }
+
+    fn mixed_update(dir: &Path, name: &str, _: &Path) -> Trial {
+        if name == "serde" {
+            return Inconclusive;
+        }
+        drop(write(
+            dir.join("Cargo.lock"),
+            "[[package]]\nname = \"alsa\"\nversion = \"0.11.5\"\n[[package]]\nname = \
+             \"serde\"\nversion = \"1.0.0\"\n[[package]]\nname = \"tokio\"\nversion = \"1.1.0\"\n",
+        ));
+        Pass
     }
 
     #[test]
-    fn success_flags_bumped_hit() {
-        let entry = "alsa = { version = \"=0.11.0\", default-features = false }";
-        let src = fixture("success", &format!("[dependencies]\n{entry}\n"));
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case(entry);
-        let bumped_seen = AtomicBool::new(false);
-        let runner = |dir: &Path, _: &str| bumped_trial(dir, &bumped_seen);
-        let result = verify_with_runner(&pins, &manifests, &src, &runner);
-        scrub(&src);
-        let failed = result.is_err();
-        assert!(!failed, "success never errors");
-        assert_eq!(result.unwrap_or_default().len(), 1, "bumped success flags");
-        assert!(bumped_seen.load(Relaxed), "trials bump");
-    }
-
-    #[test]
-    fn unchanged_lock_stays_silent() {
-        let entry = "alsa = { version = \"=0.11.0\", default-features = false }";
-        let src = fixture("stale", &format!("[dependencies]\n{entry}\n"));
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case(entry);
-        let runner = |dir: &Path, _: &str| {
-            read_to_string(dir.join("Cargo.toml"))
-                .map_or(Inconclusive, |text| trial_answer(&text, None, Pass))
+    fn bumped_hit_restores_tree() {
+        let setup = single_pin("hit");
+        assert!(setup.is_some(), "fixture setup");
+        let Some((base, manifests, pin)) = setup else {
+            return;
         };
-        let result = verify_with_runner(&pins, &manifests, &src, &runner);
-        scrub(&src);
-        let failed = result.is_err();
-        assert!(!failed, "same-version passes never error");
-        assert!(
-            result.unwrap_or_default().is_empty(),
-            "same-version passes never flag"
+        let mut out = (Vec::new(), Vec::new());
+        let outcome = step_pin(
+            0,
+            &pin,
+            &manifests,
+            &base,
+            &base.join("target-shared"),
+            &Runners {
+                update: &advance_ok,
+                check: &check_pass,
+            },
+            &mut out,
         );
+        let (hits, skips) = out;
+        assert!(outcome.is_ok(), "hit never errors");
+        assert_eq!(hits.len(), 1, "bumped success flags");
+        assert!(skips.is_empty(), "success never skips");
+        let restored = read_to_string(base.join("Cargo.toml")).unwrap_or_default();
+        let kept = read_to_string(base.join("Cargo.lock")).unwrap_or_default();
+        scrub(&base);
+        assert!(
+            restored
+                .lines()
+                .eq(["[dependencies]", "alsa = \"=0.11.0\""]),
+            "manifest restores"
+        );
+        assert_eq!(
+            kept, "[[package]]\nname = \"alsa\"\nversion = \"0.11.0\"\n",
+            "lock restores"
+        );
+    }
+
+    #[test]
+    fn unchanged_lock_skips_check() {
+        let checked = AtomicBool::new(false);
+        let check = |_: &Path, _: &Path| {
+            checked.store(true, Relaxed);
+            Pass
+        };
+        let setup = run_pin("stale", &update_pass, &check);
+        assert!(setup.is_some(), "fixture setup");
+        let Some(out) = setup else {
+            return;
+        };
+        let (hits, skips) = out;
+        assert!(hits.is_empty(), "same-version passes never flag");
+        assert!(skips.is_empty(), "same-version passes never skip");
+        assert!(!checked.load(Relaxed), "unchanged locks skip the check");
+    }
+
+    #[test]
+    fn blocked_trials_warn() {
+        let checked = AtomicBool::new(false);
+        let check = |_: &Path, _: &Path| {
+            checked.store(true, Relaxed);
+            Pass
+        };
+        let update = |_: &Path, _: &str, _: &Path| Inconclusive;
+        let first = run_pin("blocked", &update, &check);
+        assert!(first.is_some(), "fixture setup");
+        let Some(out) = first else {
+            return;
+        };
+        let (hits, skips) = out;
+        assert!(hits.is_empty(), "blocked refresh never flags");
+        assert_eq!(skips.len(), 1, "blocked refresh warns once");
+        let named = skips
+            .iter()
+            .any(|skip| matches!(skip, PinSkipped { name, .. } if name == "alsa"));
+        assert!(named, "skipped trial names its pin");
+        assert!(!checked.load(Relaxed), "blocked refresh skips the check");
+        let setup = run_pin("blocked-build", &advance_ok, &check_inconclusive);
+        assert!(setup.is_some(), "fixture setup");
+        let Some(out) = setup else {
+            return;
+        };
+        let (hits, skips) = out;
+        assert!(hits.is_empty(), "blocked builds never flag");
+        assert_eq!(skips.len(), 1, "blocked build warns once");
     }
 
     #[test]
     fn compile_failure_stays_silent() {
-        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
-        let src = fixture("failure", manifest);
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
-        let runner = baseline_ok(CompileFail);
-        let result = verify_with_runner(&pins, &manifests, &src, &runner);
-        scrub(&src);
-        let failed = result.is_err();
-        assert!(!failed, "compile failure never errors");
-        assert!(
-            result.unwrap_or_default().is_empty(),
-            "necessary pins stay silent"
+        let setup = run_pin("compile-fail", &advance_ok, &|_: &Path, _: &Path| {
+            CompileFail
+        });
+        assert!(setup.is_some(), "fixture setup");
+        let Some(out) = setup else {
+            return;
+        };
+        let (hits, skips) = out;
+        assert!(hits.is_empty(), "failed builds never flag");
+        assert!(skips.is_empty(), "failed builds never warn");
+    }
+
+    #[test]
+    fn baseline_failures_report_cause() {
+        let setup = single_pin("baseline-compile");
+        assert!(setup.is_some(), "fixture setup");
+        let Some((src, manifests, pin)) = setup else {
+            return;
+        };
+        let pins = vec![pin];
+        let result = verify_with_runner(
+            &pins,
+            &manifests,
+            &src,
+            &update_pass,
+            &|_: &Path, _: &Path| CompileFail,
         );
-    }
-
-    #[test]
-    fn inconclusive_trials_error() {
-        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
-        let src = fixture("inconclusive", manifest);
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
-        let runner = baseline_ok(Inconclusive);
-        let failed = verify_with_runner(&pins, &manifests, &src, &runner).is_err();
-        scrub(&src);
-        assert!(failed, "blocked trials error");
-    }
-
-    #[test]
-    fn baseline_compile_reports_compile() {
-        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
-        let src = fixture("baseline-compile", manifest);
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
-        let runner = |_: &Path, _: &str| CompileFail;
-        let result = verify_with_runner(&pins, &manifests, &src, &runner);
         scrub(&src);
         assert!(
             matches!(result, Err(BaselineCompile)),
-            "broken baseline reports compile failure"
+            "broken baseline reports compile"
         );
-    }
-
-    #[test]
-    fn baseline_blocked_reports_reason() {
-        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
-        let src = fixture("baseline-blocked", manifest);
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
-        let runner = |_: &Path, _: &str| Inconclusive;
-        let result = verify_with_runner(&pins, &manifests, &src, &runner);
+        let setup = single_pin("baseline-blocked");
+        assert!(setup.is_some(), "fixture setup");
+        let Some((src, _, _)) = setup else { return };
+        let result = verify_with_runner(
+            &pins,
+            &manifests,
+            &src,
+            &update_pass,
+            &|_: &Path, _: &Path| Inconclusive,
+        );
         scrub(&src);
         assert!(
             matches!(result, Err(BaselineBlocked(detail)) if !detail.detail.is_empty()),
@@ -360,36 +342,59 @@ mod tests {
     }
 
     #[test]
-    fn blocked_trial_names_pin_with_detail() {
-        let manifest = "[dependencies]\nalsa = \"=0.11.0\"\n";
-        let src = fixture("blocked-detail", manifest);
-        assert!(src.is_some(), "fixture setup");
-        let Some(src) = src else { return };
-        let (manifests, pins) = pin_case("alsa = \"=0.11.0\"");
-        let runner = baseline_ok(Inconclusive);
-        let result = verify_with_runner(&pins, &manifests, &src, &runner);
-        scrub(&src);
-        assert!(
-            matches!(
-                result,
-                Err(TrialBlocked { name, detail })
-                    if name == "alsa" && !detail.to_string().is_empty()
-            ),
-            "blocked trial keeps pin name and reason"
-        );
+    fn empty_pins_skip_runners() {
+        let updated = AtomicBool::new(false);
+        let checked = AtomicBool::new(false);
+        let update = |_: &Path, _: &str, _: &Path| {
+            updated.store(true, Relaxed);
+            Pass
+        };
+        let check = |_: &Path, _: &Path| {
+            checked.store(true, Relaxed);
+            Pass
+        };
+        let result = verify_with_runner(&[], &[], Path::new("."), &update, &check);
+        assert!(result.is_ok(), "no pins never error");
+        let (hits, skips) = result.unwrap_or_default();
+        assert!(hits.is_empty(), "no pins stay silent");
+        assert!(skips.is_empty(), "no pins never skip");
+        assert!(!updated.load(Relaxed), "no pins skip refresh");
+        assert!(!checked.load(Relaxed), "no pins skip trials");
     }
 
     #[test]
-    fn empty_pins_skip_runner() {
-        let seen = AtomicBool::new(false);
-        let runner = |_: &Path, _: &str| {
-            seen.store(true, Relaxed);
-            Pass
-        };
-        let result = verify_with_runner(&[], &[], Path::new("."), &runner);
-        let failed = result.is_err();
-        assert!(!failed, "no pins never error");
-        assert!(result.unwrap_or_default().is_empty(), "no pins stay silent");
-        assert!(!seen.load(Relaxed), "no pins skip trials");
+    fn mixed_pins_stay_ordered() {
+        let manifest =
+            "[dependencies]\nalsa = \"=0.11.0\"\nserde = \"=1.0.0\"\ntokio = \"=1.0.0\"\n";
+        let lock = "[[package]]\nname = \"alsa\"\nversion = \"0.11.0\"\n[[package]]\nname = \
+                    \"serde\"\nversion = \"1.0.0\"\n[[package]]\nname = \"tokio\"\nversion = \
+                    \"1.0.0\"\n";
+        let src = tree_dir("mixed", manifest, lock);
+        assert!(src.is_some(), "fixture setup");
+        let Some(src) = src else { return };
+        let manifests = vec![test_manifest(
+            "Cargo.toml",
+            &[
+                "[dependencies]",
+                "alsa = \"=0.11.0\"",
+                "serde = \"=1.0.0\"",
+                "tokio = \"=1.0.0\"",
+            ],
+        )];
+        let pins = vec![pin_at("alsa", 1), pin_at("serde", 2), pin_at("tokio", 3)];
+        let result = verify_with_runner(&pins, &manifests, &src, &mixed_update, &check_pass);
+        scrub(&src);
+        assert!(result.is_ok(), "mixed pins never error");
+        let (hits, skips) = result.unwrap_or_default();
+        assert_eq!(hits.len(), 2, "two pins advance");
+        assert_eq!(skips.len(), 1, "one pin warns");
+        assert!(
+            hits.first().is_some_and(|hit| hit.contains("alsa")),
+            "first hit stays first: {hits:?}",
+        );
+        assert!(
+            hits.get(1).is_some_and(|hit| hit.contains("tokio")),
+            "second hit stays ordered: {hits:?}",
+        );
     }
 }

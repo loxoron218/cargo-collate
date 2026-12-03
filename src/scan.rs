@@ -86,6 +86,13 @@ pub enum Warning {
     CloneLossy,
     /// Clone detector exited without clones; holds how it exited.
     CloneStatus(CloneExit),
+    /// Pin trial skipped after a blocked refresh or build.
+    PinSkipped {
+        /// Dependency name skipped.
+        name: String,
+        /// Blocking step detail.
+        detail: String,
+    },
 }
 
 impl Display for Warning {
@@ -125,6 +132,9 @@ impl Display for Warning {
                     "WARNING: clone detector exited with status {status} and reported no clones."
                 )
             }
+            Self::PinSkipped { name, detail } => {
+                write!(f, "WARNING: skipping pin `{name}`: {detail}")
+            }
         }
     }
 }
@@ -138,7 +148,10 @@ impl Error for Warning {
             }
             Self::Unreadable { source, .. } => Some(source),
             Self::GitLossy(source) => Some(source),
-            Self::SearchLossy | Self::CloneLossy | Self::CloneStatus(_) => None,
+            Self::SearchLossy
+            | Self::CloneLossy
+            | Self::CloneStatus(_)
+            | Self::PinSkipped { .. } => None,
         }
     }
 
@@ -312,9 +325,7 @@ pub fn rg_files(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
 
 /// `rg` declarative UI/CSS listing for `dirs`.
 ///
-/// Covers declarative suffixes so programmatic-widget rules see every stray
-/// file without extra subprocesses. Suffixes stay split from their glob dot
-/// so this discovery code never reads as a reference itself.
+/// Covers declarative suffixes in one subprocess via brace expansion.
 ///
 /// # Arguments
 ///
@@ -325,14 +336,10 @@ pub fn rg_files(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
 /// * `(Vec<String>, Vec<Warning>)` - Declarative UI/CSS paths with warnings.
 #[must_use]
 pub fn rg_ui_files(dirs: &[String]) -> (Vec<String>, Vec<Warning>) {
-    let mut out = Vec::new();
-    let mut skips = Vec::new();
-    for ext in ["ui", "blp", "xml", "css"] {
-        let (found, skipped) = rg_listed(&format!("*.{ext}"), dirs);
-        out.extend(found);
-        skips.extend(skipped);
-    }
-    (out, skips)
+    let (mut listed, skips) = rg_listed("*.{ui,blp,xml,css}", dirs);
+    listed.sort();
+    listed.dedup();
+    (listed, skips)
 }
 
 /// `rg -n` search with literal (`-F`) or PCRE (`-P`) pattern.

@@ -1,7 +1,8 @@
 //! Trial-tree scaffolding: temp copies and cleanup.
 //!
 //! Each pin trial runs inside a throwaway copy of the scanned tree so the
-//! real checkout never mutates; build output dirs stay out of the copy.
+//! real checkout never mutates; build output, VCS, and editor dirs stay out
+//! of the copy while `.cargo` config stays in for correct builds.
 
 use std::{
     env::temp_dir,
@@ -46,7 +47,7 @@ fn nanos() -> u128 {
         .map_or(0_u128, |span| span.as_nanos())
 }
 
-/// Copy `src` into `dst`, skipping build output dirs.
+/// Copy `src` into `dst`, skipping build output, VCS, and dot dirs.
 ///
 /// # Arguments
 ///
@@ -99,7 +100,12 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<(), StepError> {
 /// * `StepError` - Failing entry path with its I/O cause.
 fn copy_entry(item: &DirEntry, full: &Path, dst: &Path) -> Result<(), StepError> {
     let name = item.file_name().to_string_lossy().into_owned();
-    if name == "target" || name == "vendor" {
+    if name == "target"
+        || name == "vendor"
+        || name == ".git"
+        || name == ".specify"
+        || (name.starts_with('.') && name != ".cargo")
+    {
         return Ok(());
     }
     let target = dst.join(item.file_name());
@@ -128,7 +134,12 @@ pub fn cleanup(root: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::{env::temp_dir, fs::remove_dir_all, path::Path, process::id};
+    use std::{
+        env::temp_dir,
+        fs::{create_dir_all, remove_dir_all, write},
+        path::Path,
+        process::id,
+    };
 
     use crate::rules_simple::pins::tree::copy_tree;
 
@@ -142,5 +153,30 @@ mod tests {
             result.is_err_and(|error| error.to_string().contains(missing)),
             "copy failure names its source"
         );
+    }
+
+    #[test]
+    fn skips_vcs_and_build_dirs() {
+        let root = temp_dir().join(format!("cargo-collate-tree-skip-{}", id()));
+        let src = root.join("src");
+        let dst = root.join("dst");
+        drop(create_dir_all(src.join("inner")));
+        drop(create_dir_all(src.join(".git")));
+        drop(create_dir_all(src.join("target")));
+        drop(create_dir_all(src.join(".cargo")));
+        drop(write(src.join("Cargo.toml"), "[package]\n"));
+        drop(write(src.join(".cargo/config.toml"), "[build]\n"));
+        drop(write(src.join(".git/HEAD"), "ref\n"));
+        drop(write(src.join("target/cached"), "blob"));
+        drop(write(src.join("inner/keep.rs"), "fn f() {}\n"));
+        let result = copy_tree(&src, &dst);
+        let kept = dst.join("inner/keep.rs").is_file()
+            && dst.join("Cargo.toml").is_file()
+            && dst.join(".cargo/config.toml").is_file();
+        let skipped = !dst.join(".git").exists() && !dst.join("target").exists();
+        drop(remove_dir_all(&root));
+        assert!(result.is_ok(), "copy succeeds");
+        assert!(kept, "sources and cargo config copy");
+        assert!(skipped, "vcs and build dirs skip");
     }
 }

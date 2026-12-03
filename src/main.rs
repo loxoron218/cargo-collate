@@ -27,10 +27,12 @@ pub mod rules_simple;
 pub mod rules_typedef;
 pub mod rules_ui;
 pub mod scan;
+pub mod timing;
 
 use std::{
     io::{Write, stdout},
     process::ExitCode,
+    thread::scope,
 };
 
 use {
@@ -47,6 +49,7 @@ use {
         load::{load_files, load_manifests},
         rg_files, rg_manifests,
     },
+    timing::timed,
 };
 
 /// Entry point without arguments; collects findings or a fatal failure.
@@ -77,29 +80,50 @@ fn run() -> Result<bool, Fatal> {
     }
 
     let mut skips: Vec<Warning> = Vec::new();
-    let (listed, skipped) = rg_files(&dirs);
+    let ((listed, skipped_files), (manifest_paths, skipped_manifests)) =
+        timed("rg_files+rg_manifests", || {
+            scope(|s| {
+                let listed = s.spawn(|| rg_files(&dirs));
+                let manifests = s.spawn(|| rg_manifests(&dirs));
+                (
+                    listed.join().unwrap_or_default(),
+                    manifests.join().unwrap_or_default(),
+                )
+            })
+        });
+    skips.extend(skipped_files);
+    skips.extend(skipped_manifests);
+    let (files, skipped) = timed("load_files", || load_files(&listed));
     skips.extend(skipped);
-    let (files, skipped) = load_files(&listed);
+    let (manifests, skipped) = timed("load_manifests", || load_manifests(&manifest_paths));
     skips.extend(skipped);
     let mut output = String::new();
     let mut fail = false;
-    fail |= check_name_rules(&mut output, &dirs, &files, &mut skips);
-    fail |= check_path_rules(&mut output, &files);
+    fail |= timed("check_name_rules", || {
+        check_name_rules(&mut output, &dirs, &files, &mut skips)
+    });
+    fail |= timed("check_path_rules", || check_path_rules(&mut output, &files));
     fail |= show(
         &mut output,
         "Tracing in test functions; move logging into non-test helpers, or delete markers that \
          anyhow already covers.",
-        &test_tracing_hits(&files),
+        &timed("test_tracing_hits", || test_tracing_hits(&files)),
     );
-    fail |= check_test_rules(&mut output, &files, &mut skips);
-    fail |= check_doc_rules(&mut output, &files);
-    fail |= check_layout_rules(&mut output, &dirs, &files, &mut skips);
-    let (manifest_paths, skipped) = rg_manifests(&dirs);
-    skips.extend(skipped);
-    let (manifests, skipped) = load_manifests(&manifest_paths);
-    skips.extend(skipped);
-    let pin_hits = match unnecessary_pins_hits(&manifests, &dirs) {
-        Ok(hits) => hits,
+    fail |= timed("check_test_rules", || {
+        check_test_rules(&mut output, &files, &mut skips)
+    });
+    fail |= timed("check_doc_rules", || check_doc_rules(&mut output, &files));
+    fail |= timed("check_layout_rules", || {
+        check_layout_rules(&mut output, &dirs, &files, &listed, &manifests, &mut skips)
+    });
+    let pin_result = timed("unnecessary_pins_hits", || {
+        unnecessary_pins_hits(&manifests, &dirs)
+    });
+    let pin_hits = match pin_result {
+        Ok((hits, pin_skips)) => {
+            skips.extend(pin_skips);
+            hits
+        }
         Err(cause) => return Err(PinInconclusive(cause)),
     };
     fail |= show(
@@ -107,7 +131,9 @@ fn run() -> Result<bool, Fatal> {
         "Unnecessary exact version pins; remove the `=` pin.",
         &pin_hits,
     );
-    fail |= check_ui_rules(&mut output, &dirs, &files, &mut skips);
+    fail |= timed("check_ui_rules", || {
+        check_ui_rules(&mut output, &dirs, &files, &mut skips)
+    });
     if !skips.is_empty() {
         output.push_str("Scan warnings (degraded scan, results may be incomplete):\n");
         for skip in &skips {

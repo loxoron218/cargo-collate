@@ -3,6 +3,8 @@
 //! Groups identifier, path, layout, and UI checks so the entry point only
 //! wires scan data, findings output, and exit codes.
 
+use std::thread::scope;
+
 use crate::{
     report::{clone_check, show},
     rules_alias::{
@@ -38,9 +40,10 @@ use crate::{
         radii::hardcoded_radii_hits, spacing_scale::spacing_scale_hits, ui_files::ui_file_hits,
     },
     scan::{
-        SourceFile, Warning, load::load_manifests, rg_clippy_toml, rg_files, rg_locks,
-        rg_manifests, rg_search, rg_ui_files,
+        ManifestFile, SourceFile, Warning, load::load_manifests, rg_clippy_toml, rg_locks,
+        rg_search, rg_ui_files,
     },
+    timing::timed,
 };
 
 /// Identifier, error-handling, and comment rules.
@@ -241,6 +244,8 @@ pub fn check_alias_rules(output: &mut String, files: &[SourceFile]) -> bool {
 /// * `output` - Findings buffer to append sections to.
 /// * `dirs` - Scan roots to search.
 /// * `files` - Loaded sources under analysis.
+/// * `listed` - Rust source paths already enumerated.
+/// * `manifests` - Loaded manifests already read.
 /// * `skips` - Warnings for degraded scan inputs.
 ///
 /// # Returns
@@ -250,6 +255,8 @@ pub fn check_layout_rules(
     output: &mut String,
     dirs: &[String],
     files: &[SourceFile],
+    listed: &[String],
+    manifests: &[ManifestFile],
     skips: &mut Vec<Warning>,
 ) -> bool {
     let mut fail = false;
@@ -257,50 +264,52 @@ pub fn check_layout_rules(
         output,
         "Source files over limit (400 lines); trim unnecessary lines first, split into smaller \
          modules when no longer possible.",
-        &long_files(files),
+        &timed("long_files", || long_files(files)),
     );
-    let (listed, skipped) = rg_files(dirs);
-    skips.extend(skipped);
     fail |= show(
         output,
         "Nested indexes that are not target roots; use parent indexes instead.",
-        &stray_mod_rs(&listed),
+        &stray_mod_rs(listed),
     );
     fail |= show(
         output,
         "Module nesting over the depth limit; keep module nesting shallow (max 2).",
-        &deep_nesting(&listed),
+        &deep_nesting(listed),
     );
     fail |= show(
         output,
         "Generic module directories and file names across `src/`, `tests/`, `benches/`; group by \
          capability/domain instead.",
-        &generic_dirs(&listed),
+        &generic_dirs(listed),
     );
     fail |= show(
         output,
         "Duplicate module stems across `src/`, `tests/`, `benches/`; keep every file name unique \
          codebase-wide.",
-        &duplicate_stems(&listed),
+        &duplicate_stems(listed),
     );
-    let (manifest_paths, skipped) = rg_manifests(dirs);
-    skips.extend(skipped);
-    let (manifests, skipped) = load_manifests(&manifest_paths);
-    skips.extend(skipped);
     fail |= show(
         output,
         "Crate dependencies without default-features = false; add default-features = false with \
          only required features.",
-        &default_features_hits(&manifests),
+        &default_features_hits(manifests),
     );
 
-    let (clippy_paths, skipped) = rg_clippy_toml(dirs);
+    let ((clippy_paths, skipped_clippy), (lock_paths, skipped_locks)) =
+        timed("rg_clippy+rg_locks", || {
+            scope(|s| {
+                let clippy = s.spawn(|| rg_clippy_toml(dirs));
+                let locks = s.spawn(|| rg_locks(dirs));
+                (
+                    clippy.join().unwrap_or_default(),
+                    locks.join().unwrap_or_default(),
+                )
+            })
+        });
+    skips.extend(skipped_clippy.into_iter().chain(skipped_locks));
+    let (clippy, skipped) = timed("load_clippy", || load_manifests(&clippy_paths));
     skips.extend(skipped);
-    let (lock_paths, skipped) = rg_locks(dirs);
-    skips.extend(skipped);
-    let (clippy, skipped) = load_manifests(&clippy_paths);
-    skips.extend(skipped);
-    let (locks, skipped) = load_manifests(&lock_paths);
+    let (locks, skipped) = timed("load_locks", || load_manifests(&lock_paths));
     skips.extend(skipped);
     fail |= show(
         output,
@@ -309,7 +318,7 @@ pub fn check_layout_rules(
         &unnecessary_allowed_duplicates(&clippy, &locks),
     );
 
-    let (clones, skipped, clone_fail) = clone_check(dirs);
+    let (clones, skipped, clone_fail) = timed("clone_check", || clone_check(dirs));
     skips.extend(skipped);
     if clone_fail {
         fail |= show(

@@ -1,29 +1,77 @@
-//! Cargo check execution for pin trials.
+//! Cargo update and check steps for pin trials.
 //!
-//! Runs `cargo update` and `cargo check --all-targets` inside trial trees
-//! while classifying network and resolution failures as inconclusive so
-//! necessary pins never flag on broken downloads.
+//! Refresh and build stay split so callers can skip the costly
+//! `cargo check` when `cargo update -p` leaves the lockfile unchanged;
+//! network and resolution failures stay inconclusive so necessary pins
+//! never flag on broken downloads.
 
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use crate::rules_simple::pins::Trial::{self, CompileFail, Inconclusive, Pass};
 
-/// Check outcome for `dir` after bumping `name`; empty skips refresh.
+/// Shared target dir above `dir` so refresh and build reuse one cache.
+///
+/// # Arguments
+///
+/// * `dir` - Trial tree being built.
+///
+/// # Returns
+///
+/// * `PathBuf` - Target dir shared by refresh and build.
 #[must_use]
-pub fn run_check(dir: &Path, name: &str) -> Trial {
-    let current = name.is_empty()
-        || Command::new("cargo")
-            .args(["update", "-p", name])
-            .current_dir(dir)
-            .output()
-            .is_ok_and(|done| done.status.success());
-    if !current {
-        return Inconclusive;
+pub fn target_dir(dir: &Path) -> PathBuf {
+    dir.parent()
+        .map_or_else(|| dir.join("target"), |root| root.join("target-shared"))
+}
+
+/// Refresh the lockfile for `name` inside the shared `target` dir; empty names skip as passed.
+///
+/// # Arguments
+///
+/// * `dir` - Trial tree holding the lockfile.
+/// * `name` - Dependency to refresh; empty skips the refresh.
+/// * `target` - Shared target dir reused across runs.
+///
+/// # Returns
+///
+/// * `Trial` - `Pass` when the lock refreshed, `Inconclusive` when cargo, network, or resolution
+///   blocked the refresh.
+#[must_use]
+pub fn try_update(dir: &Path, name: &str, target: &Path) -> Trial {
+    if name.is_empty() {
+        return Pass;
     }
+    let done = Command::new("cargo")
+        .args(["update", "-p", name])
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", target)
+        .output();
+    match done {
+        Ok(done) if done.status.success() => Pass,
+        _ => Inconclusive,
+    }
+}
+
+/// Run `cargo check --all-targets` inside `dir` sharing the `target` dir.
+///
+/// # Arguments
+///
+/// * `dir` - Trial tree to check.
+/// * `target` - Shared target dir reused across runs.
+///
+/// # Returns
+///
+/// * `Trial` - Build verdict, with fetch failures as `Inconclusive`.
+#[must_use]
+pub fn check_tree(dir: &Path, target: &Path) -> Trial {
     let output = Command::new("cargo")
         .arg("check")
         .arg("--all-targets")
         .current_dir(dir)
+        .env("CARGO_TARGET_DIR", target)
         .output();
     let Ok(done) = output else {
         return Inconclusive;

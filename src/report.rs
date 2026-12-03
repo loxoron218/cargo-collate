@@ -137,8 +137,8 @@ fn clone_sections(output: &str) -> Vec<String> {
 ///
 /// Detector crashes and undecodable output surface as warnings so a broken
 /// helper never fails the scan on its own; only parsed clone sections fail.
-/// Skips `target/` and `vendor/` explicitly since `jscpd` ignores
-/// `.gitignore`, unlike `rg`.
+/// Skips `target/`, `vendor/`, `.git/`, and `.specify/` explicitly since
+/// `jscpd` ignores `.gitignore`, unlike `rg`.
 ///
 /// # Arguments
 ///
@@ -159,7 +159,7 @@ pub fn clone_check(dirs: &[String]) -> (Vec<String>, Vec<Warning>, bool) {
         .arg("--exit-code")
         .arg("1")
         .arg("--ignore")
-        .arg("**/target/**,**/vendor/**")
+        .arg("**/target/**,**/vendor/**,**/.git/**,**/.specify/**")
         .args(dirs)
         .output()
     {
@@ -211,9 +211,10 @@ mod tests {
     use crate::{
         report::Fatal,
         rules_simple::pins::{
-            PinCause::{NoCargo, TrialBlocked},
+            PinCause::{BaselineBlocked, NoCargo},
             StepError,
         },
+        scan::Warning::PinSkipped,
     };
 
     fn step(detail: &str) -> StepError {
@@ -235,13 +236,18 @@ mod tests {
             message.contains("cargo not in PATH"),
             "cause renders: {message}"
         );
-        let named = Fatal::PinInconclusive(TrialBlocked {
-            name: "alsa".to_owned(),
-            detail: step("trial runner inconclusive"),
-        });
+        let blocked = Fatal::PinInconclusive(BaselineBlocked(step("baseline check blocked")));
         assert!(
-            named.to_string().contains("alsa"),
-            "blocked trial names the dependency"
+            blocked.to_string().contains("baseline check blocked"),
+            "blocked baseline keeps its reason"
+        );
+        let skipped = PinSkipped {
+            name: "alsa".to_owned(),
+            detail: "trial build inconclusive".to_owned(),
+        };
+        assert!(
+            skipped.to_string().contains("alsa"),
+            "skipped pins name the dependency"
         );
     }
 
@@ -265,10 +271,7 @@ mod tests {
             }),
             "stdout keeps its io cause"
         );
-        let inconclusive = Fatal::PinInconclusive(TrialBlocked {
-            name: "alsa".to_owned(),
-            detail: step("trial runner inconclusive"),
-        });
+        let inconclusive = Fatal::PinInconclusive(BaselineBlocked(step("blocked")));
         assert!(
             Error::source(&inconclusive).is_some(),
             "pin trial keeps its reason"
@@ -312,11 +315,7 @@ mod tests {
         assert_eq!(unique.len(), slugs.len(), "lints table stays unique");
         let readme_norm: BTreeSet<String> = slugs
             .iter()
-            .map(|slug| {
-                slug.strip_suffix("_hits")
-                    .unwrap_or(slug.as_str())
-                    .to_owned()
-            })
+            .map(|slug| slug.strip_suffix("_hits").unwrap_or(slug).to_owned())
             .collect();
         let combined = format!("{entry_text}{driver_text}{rules_text}{annotation_text}");
         let mut found: Vec<String> = combined
@@ -353,29 +352,32 @@ mod tests {
                             | "rg_manifests"
                             | "rg_search"
                             | "rg_ui_files"
+                            | "timed"
                     )
             })
             .map(|pair| pair.1)
             .collect();
-        if combined.contains("clone_check") {
-            found.push("clone_check".to_owned());
-        }
-        if combined.contains("unnecessary_pins_hits") {
-            found.push("unnecessary_pins_hits".to_owned());
-        }
+        found.extend(
+            [
+                "clone_check",
+                "long_files",
+                "test_tracing_hits",
+                "unnecessary_pins_hits",
+            ]
+            .into_iter()
+            .filter(|name| combined.contains(name))
+            .map(str::to_owned),
+        );
         let wired_norm: BTreeSet<String> = found
             .iter()
-            .map(|name| {
-                name.strip_suffix("_hits")
-                    .unwrap_or(name.as_str())
-                    .to_owned()
-            })
+            .map(|name| name.strip_suffix("_hits").unwrap_or(name).to_owned())
             .collect();
         assert_eq!(wired_norm, readme_norm, "readme covers wired detectors");
-        let mut spans = agents_text.split('`').skip(1).step_by(2).filter(|part| {
-            let base = part.strip_suffix("_hits").unwrap_or(part);
-            readme_norm.contains(base)
-        });
+        let mut spans = agents_text
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|part| readme_norm.contains(part.strip_suffix("_hits").unwrap_or(part)));
         assert!(spans.next().is_none(), "agents stays free of lint names");
     }
 }

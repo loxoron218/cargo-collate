@@ -3,11 +3,14 @@
 //! Collects `=x.y.z` pins across every dependency section, then
 //! trial-builds each pin relaxed to caret inside a throwaway tree copy.
 //! A pin flags only when the relaxed tree selects a newer version and
-//! `cargo check --all-targets` still succeeds; missing cargo, baseline breakage, and network
-//! failures surface as trial errors instead of findings.
+//! `cargo check --all-targets` still succeeds; missing cargo and baseline breakage
+//! surface as trial errors while per-pin blocks surface as warnings instead of findings.
 
+pub mod cache;
 pub mod cargo_check;
+pub mod fanout;
 pub mod gather;
+pub mod probe;
 pub mod proof;
 pub mod tree;
 pub mod trial;
@@ -15,14 +18,18 @@ pub mod version;
 
 use std::{
     error::Error,
-    fmt::{Display, Formatter, Result as FmtResult},
+    fmt::{Debug, Display, Formatter, Result as FmtResult},
     io::Error as IoError,
     path::Path,
 };
 
 use crate::{
-    rules_simple::pins::{cargo_check::run_check, gather::collect_pins, trial::verify_with_runner},
-    scan::{ManifestFile, have},
+    rules_simple::pins::{
+        cargo_check::{check_tree, try_update},
+        gather::collect_pins,
+        trial::verify_with_runner,
+    },
+    scan::{ManifestFile, Warning, have},
 };
 
 /// One exact version pin with its manifest window.
@@ -49,13 +56,6 @@ pub enum PinCause {
     BaselineCompile,
     /// Baseline `cargo check` was blocked; holds the blocking step.
     BaselineBlocked(StepError),
-    /// A per-pin trial was blocked.
-    TrialBlocked {
-        /// Dependency name for reporting.
-        name: String,
-        /// Blocking step with its cause.
-        detail: StepError,
-    },
 }
 
 impl Display for PinCause {
@@ -66,9 +66,6 @@ impl Display for PinCause {
             Self::TempSetup(detail) => write!(f, "temp tree setup failed: {detail}"),
             Self::BaselineCompile => write!(f, "baseline check failed"),
             Self::BaselineBlocked(detail) => write!(f, "baseline check blocked: {detail}"),
-            Self::TrialBlocked { name, detail } => {
-                write!(f, "trial blocked for `{name}`: {detail}")
-            }
         }
     }
 }
@@ -78,7 +75,6 @@ impl Error for PinCause {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::TempSetup(error) | Self::BaselineBlocked(error) => Some(error),
-            Self::TrialBlocked { detail, .. } => Some(detail),
             Self::NoCargo | Self::BaselineCompile => None,
         }
     }
@@ -93,6 +89,24 @@ impl Error for PinCause {
         self.source()
     }
 }
+
+/// Trial runners refreshing locks and building trees.
+pub struct Runners<'a> {
+    /// Lock refresh for one pin.
+    pub update: &'a (dyn Fn(&Path, &str, &Path) -> Trial + Sync),
+    /// Trial build of one tree.
+    pub check: &'a (dyn Fn(&Path, &Path) -> Trial + Sync),
+}
+
+impl Debug for Runners<'_> {
+    /// Debug skips the runner closures, which never implement `Debug`.
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("Runners").finish_non_exhaustive()
+    }
+}
+
+/// Worker-local trial results: `.0` holds indexed `(order, hit)` pairs, `.1` holds skips.
+type ShardOutcome = (Vec<(usize, String)>, Vec<Warning>);
 
 /// Single pin-trial step failure; keeps the step text and its I/O cause when any.
 #[derive(Debug)]
@@ -151,7 +165,8 @@ pub enum Trial {
 ///
 /// # Returns
 ///
-/// * `Result<Vec<String>, PinCause>` - Hit lines, or the reason trials proved nothing.
+/// * `Result<(Vec<String>, Vec<Warning>), PinCause>` - Ordered hits with per-pin skips, or the
+///   reason trials proved nothing.
 ///
 /// # Errors
 ///
@@ -159,16 +174,22 @@ pub enum Trial {
 pub fn unnecessary_pins_hits(
     manifests: &[ManifestFile],
     dirs: &[String],
-) -> Result<Vec<String>, PinCause> {
+) -> Result<(Vec<String>, Vec<Warning>), PinCause> {
     let pins = collect_pins(manifests);
     if pins.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     if !have("cargo") {
         return Err(PinCause::NoCargo);
     }
     let source = dirs.first().map_or(".", String::as_str);
-    verify_with_runner(&pins, manifests, Path::new(source), &run_check)
+    verify_with_runner(
+        &pins,
+        manifests,
+        Path::new(source),
+        &try_update,
+        &check_tree,
+    )
 }
 
 #[cfg(test)]
@@ -180,7 +201,7 @@ mod tests {
 
     use crate::{
         rules_simple::pins::{
-            PinCause::{BaselineBlocked, BaselineCompile, NoCargo, TempSetup, TrialBlocked},
+            PinCause::{BaselineBlocked, BaselineCompile, NoCargo, TempSetup},
             StepError, unnecessary_pins_hits,
         },
         scan::builders::test_manifest,
@@ -191,7 +212,9 @@ mod tests {
         let result = unnecessary_pins_hits(&[], &[".".to_owned()]);
         let failed = result.is_err();
         assert!(!failed, "no pins never error");
-        assert!(result.unwrap_or_default().is_empty(), "no pins stay silent");
+        let (hits, skips) = result.unwrap_or_default();
+        assert!(hits.is_empty(), "no pins stay silent");
+        assert!(skips.is_empty(), "no pins never skip");
     }
 
     #[test]
@@ -203,7 +226,9 @@ mod tests {
         let result = unnecessary_pins_hits(&manifests, &[".".to_owned()]);
         let failed = result.is_err();
         assert!(!failed, "carets never error");
-        assert!(result.unwrap_or_default().is_empty(), "carets stay silent");
+        let (hits, skips) = result.unwrap_or_default();
+        assert!(hits.is_empty(), "carets stay silent");
+        assert!(skips.is_empty(), "carets never skip");
     }
 
     #[test]
@@ -227,23 +252,12 @@ mod tests {
             matches!(Error::source(&setup), Some(cause) if cause.source().is_some()),
             "setup chains to its io cause"
         );
-        let blocked = TrialBlocked {
-            name: "alsa".to_owned(),
-            detail: StepError {
-                detail: "blocked".to_owned(),
-                source: None,
-            },
-        };
-        assert!(
-            Error::source(&blocked).is_some(),
-            "blocked trials keep their step"
-        );
-        let baseline = BaselineBlocked(StepError {
+        let blocked = BaselineBlocked(StepError {
             detail: "blocked".to_owned(),
             source: None,
         });
         assert!(
-            Error::source(&baseline).is_some(),
+            Error::source(&blocked).is_some(),
             "blocked baselines keep their step"
         );
     }
