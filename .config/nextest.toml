@@ -16,8 +16,7 @@ slow-timeout = "60s"
 test-threads = 4
 
 # Heavy suites (audio hardware, sqlite, network, feature-gated verification):
-# e.g. `cargo next
-# est run --profile heavy --features verification-tests`.
+# e.g. `cargo nextest run --profile heavy --features verification-tests`.
 # Sequential-ish on purpose; retries off so slow suites fail loudly, not thrice.
 [profile.heavy]
 fail-fast = false
