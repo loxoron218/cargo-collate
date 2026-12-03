@@ -23,6 +23,7 @@ These priorities take precedence over preserving existing code. **Do not be afra
 Run before committing:
 
 ```bash
+cargo install --path . --force # user-wide local install to ~/.cargo/bin
 cargo collate # project hygiene checks (must pass before committing)
 cargo clippy --fix --allow-dirty --all-targets --all-features && cargo fmt
 tidy up   # format markdown docs
