@@ -9,6 +9,7 @@ pub mod order;
 pub mod parent_gate;
 pub mod range;
 pub mod stray_comment;
+pub mod string_payload;
 pub mod suite_bottom;
 pub mod suite_comments;
 pub mod suite_mod_inner;
@@ -21,8 +22,8 @@ use crate::{
     rules_harness::{
         boundary::missing_context, boxed::boxed_error, inner_gate::inner_test_gates,
         mod_groups::mixed_mod_groups, order::module_order, parent_gate::ungated_test_modules,
-        stray_comment::stray_test_comments, suite_bottom::test_module_bottom,
-        suite_order::test_helper_order,
+        stray_comment::stray_test_comments, string_payload::string_payload_hits,
+        suite_bottom::test_module_bottom, suite_order::test_helper_order,
     },
     rules_simple::cfg_harness::{cfg_test_files, multi_cfg_files},
     scan::{SourceFile, Warning, load::load_files},
@@ -78,6 +79,11 @@ pub fn check_test_rules(
         output,
         "Boxed dyn Error in libraries; use typed error enums instead.",
         &boxed_error(files),
+    );
+    fail |= show(
+        output,
+        "String-only error payloads; use typed context with a cause instead.",
+        &string_payload_hits(files),
     );
     fail |= show(
         output,

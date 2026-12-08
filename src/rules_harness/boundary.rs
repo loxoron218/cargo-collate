@@ -6,7 +6,7 @@
 use std::{collections::HashSet, hash::BuildHasher};
 
 use crate::{
-    lexer::{cfg_marker::is_real_cfg_line, visibility::find_mod_semi, word::has_word},
+    lexer::word::has_word,
     rules_harness::range::{code_of, in_ranges, lenient_gap, test_ranges},
     scan::SourceFile,
 };
@@ -30,35 +30,6 @@ fn is_binary_entry(path: &str) -> bool {
     path.ends_with("src/main.rs") || path.contains("/src/bin/") || path.starts_with("src/bin/")
 }
 
-/// True if the whole file is a parent-gated file module.
-fn whole_file_gated(lines: &[String]) -> bool {
-    lines
-        .iter()
-        .enumerate()
-        .any(|(i, line)| is_real_cfg_line(line) && gated_file_mod(lines, i).is_some())
-}
-
-/// File-module declaration within six lines after a marker at `i`, if any.
-fn gated_file_mod(lines: &[String], i: usize) -> Option<String> {
-    let mut j = i.saturating_add(1);
-    while lines.get(j).is_some_and(|line| lenient_gap(line)) {
-        j = j.saturating_add(1);
-        if j > i.saturating_add(6) {
-            break;
-        }
-    }
-    (j < lines.len()
-        && lines.get(j).is_some_and(|line| has_word(line, "mod"))
-        && lines
-            .get(j)
-            .is_some_and(|line| line.trim_end().ends_with(';')))
-    .then(|| {
-        let line = lines.get(j)?;
-        find_mod_semi(line)
-    })
-    .flatten()
-}
-
 /// True if `file` is gated behind a cfg-test file-module declaration.
 fn is_stem_gated<S>(file: &SourceFile, stems: &HashSet<String, S>) -> bool
 where
@@ -79,7 +50,7 @@ pub fn is_fully_exempt<S>(file: &SourceFile, stems: &HashSet<String, S>) -> bool
 where
     S: BuildHasher,
 {
-    exempt_path(&file.path) || is_stem_gated(file, stems) || whole_file_gated(&file.lines)
+    exempt_path(&file.path) || is_stem_gated(file, stems)
 }
 
 /// True if `c` continues an ASCII identifier.

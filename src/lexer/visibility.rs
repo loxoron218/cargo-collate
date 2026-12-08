@@ -74,39 +74,6 @@ pub fn match_file_mod_decl(line: &str) -> Option<String> {
     match_mod_semi(pub_group_filemod(trimmed).unwrap_or(trimmed))
 }
 
-/// Module name of a file declaration anywhere in `line`, if any.
-#[must_use]
-pub fn find_mod_semi(line: &str) -> Option<String> {
-    if let Some(name) = match_file_mod_decl(line) {
-        return Some(name);
-    }
-    let trimmed = line.trim_start();
-    scan_mod_semi(trimmed)
-}
-
-/// Scan word starts in `trimmed` for a file-module declaration.
-fn scan_mod_semi(trimmed: &str) -> Option<String> {
-    for (i, _) in trimmed.match_indices("mod") {
-        if prev_is_ident(trimmed, i) {
-            continue;
-        }
-        if let Some(name) = trimmed.get(i..).and_then(match_mod_semi) {
-            return Some(name);
-        }
-    }
-    None
-}
-
-/// True if the char before byte `i` continues an identifier.
-fn prev_is_ident(trimmed: &str, i: usize) -> bool {
-    trimmed.get(..i).is_some_and(|prefix| {
-        prefix
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
-}
-
 /// True if `pub` at byte `i` in `sig` is bare (not `pub(` scoped).
 #[must_use]
 pub fn is_bare_pub_at(sig: &str, i: usize) -> bool {

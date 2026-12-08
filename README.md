@@ -69,6 +69,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `stray_mod_rs` | Nested indexes that are not target roots; use parent indexes instead. |
 | `stray_test_comments` | Stray comments inside cfg-test modules with docs exempt. |
 | `stray_uses` | Stray use after code; keep all use at module top. Complements `clippy::arbitrary_source_item_ordering`. |
+| `string_payload_hits` | String-only error payloads in error enums; use typed context with a cause instead. |
 | `test_helper_order` | Helper functions inside mod tests must come before `#[test]` functions. |
 | `test_module_bottom` | Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after. |
 | `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, Mutex/RwLock, OnceLock, or Arc instead. |
