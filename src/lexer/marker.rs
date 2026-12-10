@@ -85,3 +85,25 @@ pub fn skip_block_comment(chars: &[char], i: usize, out: &mut String) -> Option<
     }
     Some(end)
 }
+
+/// Resume index past a same-line block comment opening at `i`, if any.
+///
+/// Openers nest, so each inner pair stays skipped with the comment; an
+/// unclosed opener stays for legacy processing, mirroring
+/// [`skip_block_comment`].
+///
+/// # Arguments
+///
+/// * `chars` - Character view of the original line.
+/// * `i` - Candidate opener index.
+///
+/// # Returns
+///
+/// * `Option<usize>` - Resume index past the closer, if a comment opens here.
+#[must_use]
+pub fn block_comment_end(chars: &[char], i: usize) -> Option<usize> {
+    if chars.get(i) != Some(&'/') || chars.get(i.saturating_add(1)) != Some(&'*') {
+        return None;
+    }
+    block_close_line(chars, i)
+}

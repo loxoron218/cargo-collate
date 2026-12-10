@@ -22,8 +22,8 @@ use crate::{
         expect::expect_hits,
         hygiene::{
             comment_blank::doc_blank_hits, comment_split::split_mod_doc_hits, dot_ok::dot_ok_hits,
-            let_underscore::let_underscore_hits, low_log::low_log_hits, parent_path::parent_hits,
-            path_include::path_include_hits, scoped_pub::scoped_pub_hits,
+            eprintln::eprintln_hits, let_underscore::let_underscore_hits, low_log::low_log_hits,
+            parent_path::parent_hits, path_include::path_include_hits, scoped_pub::scoped_pub_hits,
         },
         layout::{deep_nesting, long_files},
         leaks::leak_hits,
@@ -163,6 +163,12 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
         output,
         "Low-level logging; use info, warn, or error for significant events.",
         &low_log_hits(files),
+    );
+    fail |= show(
+        output,
+        "eprintln without ERROR or WARN in the first literal; use println for non-errors or add \
+         ERROR or WARN instead.",
+        &eprintln_hits(files),
     );
     fail |= show(
         output,
