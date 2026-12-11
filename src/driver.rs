@@ -22,8 +22,9 @@ use crate::{
         expect::expect_hits,
         hygiene::{
             comment_blank::doc_blank_hits, comment_split::split_mod_doc_hits, dot_ok::dot_ok_hits,
-            eprintln::eprintln_hits, let_underscore::let_underscore_hits, low_log::low_log_hits,
-            parent_path::parent_hits, path_include::path_include_hits, scoped_pub::scoped_pub_hits,
+            eprintln::eprintln_hits, field_blank::field_blank_hits,
+            let_underscore::let_underscore_hits, low_log::low_log_hits, parent_path::parent_hits,
+            path_include::path_include_hits, scoped_pub::scoped_pub_hits,
         },
         layout::{deep_nesting, long_files},
         leaks::leak_hits,
@@ -106,6 +107,11 @@ pub fn check_name_rules(
         output,
         "Split module docs; keep //! blocks contiguous with //! separators, never empty lines.",
         &split_mod_doc_hits(files),
+    );
+    fail |= show(
+        output,
+        "Unnecessary blank lines between enum and struct fields; keep field lists contiguous.",
+        &field_blank_hits(files),
     );
     fail
 }

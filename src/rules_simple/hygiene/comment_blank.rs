@@ -4,58 +4,10 @@ use crate::{
     lexer::{
         literal::strip_strings,
         marker::{cut_line_comment, is_doc_line},
-        word::has_word,
     },
-    rules_harness::range::brace_count,
+    rules_simple::hygiene::item_body::{collect_body_hits, inside_body},
     scan::SourceFile,
 };
-
-/// Scan state for doc blank-line checks in one file.
-#[derive(Default)]
-struct DocBlankState {
-    /// Current brace depth before the pending line.
-    depth: i32,
-    /// Open frames as exempt struct/enum body plus depth before its opener.
-    frames: Vec<(bool, i32)>,
-    /// True when a struct/enum header without its opener was seen.
-    pending: bool,
-}
-
-/// True if stripped `code` declares a struct, enum, or union item.
-///
-/// Unions share struct-like field bodies, so their docs follow the same
-/// blank-line rules. Reference: Rust Reference items
-/// (`doc.rust-lang.org/reference/items.html`).
-fn is_struct_enum_head(code: &str) -> bool {
-    has_word(code, "struct") || has_word(code, "enum") || has_word(code, "union")
-}
-
-/// True if stripped `code` opens another item that cancels a pending header.
-///
-/// Complete item-head set (struct/enum handled separately via
-/// [`is_struct_enum_head`]): `fn`, `impl`, `mod`, `trait`, `type`, `const`,
-/// `static`, `use`, `macro`, plus `union` and `extern` which also open items.
-/// Reference: Rust Reference items
-/// (`doc.rust-lang.org/reference/items.html`).
-fn is_other_item_head(code: &str) -> bool {
-    [
-        "fn", "impl", "mod", "trait", "type", "const", "static", "use", "macro", "union", "extern",
-    ]
-    .iter()
-    .any(|kw| has_word(code, kw))
-}
-
-/// True if the scan sits inside a struct/enum body.
-///
-/// Any enclosing frame counts, so field docs inside struct-variant bodies of
-/// enums stay exempt even though the variant brace itself is not a struct or
-/// enum head. Closed frames pop off the stack, so only open bodies exempt.
-fn inside_struct_enum(state: &DocBlankState) -> bool {
-    state
-        .frames
-        .iter()
-        .any(|(exempt, entry)| *exempt && state.depth > *entry)
-}
 
 /// True if the doc line at `idx` is a block opener missing its blank line.
 ///
@@ -93,113 +45,6 @@ fn is_block_opener(prev: &str) -> bool {
     opened.ends_with('{') || opened.ends_with('(')
 }
 
-/// Push one brace frame; returns the depth after opening.
-fn push_frame(state: &mut DocBlankState, exempt: bool) {
-    state.frames.push((exempt, state.depth));
-    state.depth = state.depth.saturating_add(1);
-}
-
-/// Drop the innermost brace frame, if any.
-fn pop_one_frame(state: &mut DocBlankState) {
-    if let Some(next) = state.frames.len().checked_sub(1) {
-        state.frames.truncate(next);
-    }
-}
-
-/// Close `closes` braces, dropping frames whose opener left the depth.
-fn pop_frames(state: &mut DocBlankState, closes: i32) {
-    let mut remaining = closes;
-    while remaining > 0 {
-        state.depth = state.depth.saturating_sub(1);
-        while state
-            .frames
-            .last()
-            .is_some_and(|(_, entry)| *entry >= state.depth)
-        {
-            pop_one_frame(state);
-        }
-        remaining = remaining.saturating_sub(1);
-    }
-}
-
-/// Whether the first opener on `code` belongs to a struct/enum body.
-fn first_opener_exempt(state: &mut DocBlankState, code: &str, opens: i32) -> bool {
-    if opens <= 0 {
-        return false;
-    }
-    if is_struct_enum_head(code) {
-        state.pending = false;
-        return true;
-    }
-    if state.pending && !is_other_item_head(code) {
-        state.pending = false;
-        return true;
-    }
-    if is_other_item_head(code) {
-        state.pending = false;
-    }
-    false
-}
-
-/// Track a struct/enum header without its opener on `code`.
-///
-/// Only a `{` line (resolved by `first_opener_exempt`) or a `;` line may
-/// resolve a pending header. Where-clause contents such as `'static`
-/// lifetimes or `fn` bounds never cancel it, since keyword matching cannot
-/// tell them apart from new item heads.
-fn track_pending(state: &mut DocBlankState, code: &str, opens: i32) {
-    if code.contains(';') {
-        state.pending = false;
-        return;
-    }
-    if opens > 0 {
-        return;
-    }
-    if is_struct_enum_head(code) {
-        state.pending = true;
-    }
-}
-
-/// Advance brace depth and struct/enum frames from one stripped line.
-fn track_braces(state: &mut DocBlankState, stripped: &str) {
-    let code = cut_line_comment(stripped);
-    let opens = brace_count(code, '{');
-    let closes = brace_count(code, '}');
-    if opens <= 0 {
-        track_pending(state, code, opens);
-    } else {
-        let exempt_first = first_opener_exempt(state, code, opens);
-        let mut remaining = opens;
-        let mut first = true;
-        while remaining > 0 {
-            push_frame(state, first && exempt_first);
-            first = false;
-            remaining = remaining.saturating_sub(1);
-        }
-        if code.contains(';') {
-            state.pending = false;
-        }
-    }
-    pop_frames(state, closes);
-}
-
-/// Doc blank-line findings for one file.
-fn check_file_doc_blank(file: &SourceFile) -> Vec<String> {
-    let mut state = DocBlankState::default();
-    let mut out = Vec::new();
-    for (idx, (line, code)) in file.lines.iter().zip(file.stripped.iter()).enumerate() {
-        let stripped = strip_strings(code);
-        if is_doc_line(&stripped)
-            && is_flagged_opener(&file.stripped, idx)
-            && !inside_struct_enum(&state)
-        {
-            out.push(format!("{}:{}:{line}", file.path, idx.saturating_add(1)));
-        }
-        track_braces(&mut state, &stripped);
-    }
-    out
-}
-
 /// Doc `///` openers without a preceding blank line.
 ///
 /// Only the first line of a consecutive doc block is checked; continuations,
@@ -214,8 +59,11 @@ fn check_file_doc_blank(file: &SourceFile) -> Vec<String> {
 /// # Returns
 ///
 /// * `Vec<String>` - Hit lines.
+#[must_use]
 pub fn doc_blank_hits(files: &[SourceFile]) -> Vec<String> {
-    files.iter().flat_map(check_file_doc_blank).collect()
+    collect_body_hits(files, true, |_, stripped, tracker, lines, idx| {
+        is_doc_line(stripped) && is_flagged_opener(lines, idx) && !inside_body(tracker)
+    })
 }
 
 #[cfg(test)]
