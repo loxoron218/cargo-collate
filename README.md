@@ -33,7 +33,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `dot_ok_hits` | Dot-ok error swallows; propagate errors with context instead. |
 | `duplicate_stems` | Duplicate module stems across `src/`, `tests/`, `benches/`; keep every file name unique codebase-wide. |
 | `enum_variants` | Enum variants at call sites; import variants via nested `use` instead. |
-| `eprintln_hits` | `eprintln!` without `ERROR` or `WARN` in the first literal; use `println!` for non-errors or add `ERROR`/`WARN` instead. |
+| `eprintln_hits` | `eprintln!` without `ERROR: ` or `WARN: ` in the first literal; use `println!` for non-errors or add `ERROR: `/`WARN: ` instead. |
 | `expect_hits` | Expect attributes; fix lints instead of suppressing them. |
 | `field_blank_hits` | Field lists stay contiguous; no blank lines. |
 | `first_occurrence_alias` | Import alias on first occurrence; keep the first import plain and alias subsequent colliding imports instead. |

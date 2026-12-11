@@ -178,8 +178,8 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "eprintln without ERROR or WARN in the first literal; use println for non-errors or add \
-         ERROR or WARN instead.",
+        "eprintln without ERROR: or WARN: in the first literal; use println for non-errors or add \
+         ERROR: or WARN: instead.",
         &eprintln_hits(files),
     );
     fail |= show(

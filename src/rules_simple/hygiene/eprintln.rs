@@ -1,6 +1,6 @@
 //! Misplaced stderr-output detectors.
 //!
-//! Flags `eprintln!` calls whose first literal lacks `ERROR` and `WARN`
+//! Flags `eprintln!` calls whose first literal lacks `ERROR: ` and `WARN: `
 //! so plain diagnostics move to `println!`; call-shape detection lives
 //! in `eprintln_call` while literal scanning lives in `eprintln_literal`.
 
@@ -65,14 +65,31 @@ mod tests {
             "src/a.rs",
             &[
                 "fn f() {",
-                "    eprintln!(\"ERROR disk full\");",
-                "    eprintln!(\"WARN retrying\");",
-                "    eprintln!(\"ERROR {}\", code);",
-                "    eprintln!(r#\"WARN raw\"#);",
+                "    eprintln!(\"ERROR: disk full\");",
+                "    eprintln!(\"WARN: retrying\");",
+                "    eprintln!(\"ERROR: {}\", code);",
+                "    eprintln!(r#\"WARN: raw\"#);",
                 "}",
             ],
         )];
         assert!(eprintln_hits(&files).is_empty(), "markers stay silent");
+    }
+
+    #[test]
+    fn bare_markers_flag() {
+        let files = vec![test_file(
+            "src/a.rs",
+            &[
+                "fn f() {",
+                "    eprintln!(\"ERROR disk full\");",
+                "    eprintln!(\"WARN retrying\");",
+                "    eprintln!(\"ERROR:\");",
+                "    eprintln!(\"WARN:\");",
+                "    eprintln!(\"ERROR:boom\");",
+                "}",
+            ],
+        )];
+        assert_eq!(eprintln_hits(&files).len(), 5, "bare markers flag");
     }
 
     #[test]

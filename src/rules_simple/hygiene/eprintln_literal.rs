@@ -57,7 +57,7 @@ pub fn macro_open_end(chars: &[char]) -> Option<usize> {
 ///
 /// # Returns
 ///
-/// * `bool` - True when the first literal holds `ERROR` or `WARN`.
+/// * `bool` - True when the first literal holds `ERROR: ` or `WARN: `.
 #[must_use]
 pub fn first_literal_has_marker(chars: &[char], open: usize) -> bool {
     let start = skip_trivia(chars, open);
@@ -118,7 +118,7 @@ fn skip_string_at(chars: &[char], i: usize) -> Option<usize> {
 ///
 /// # Returns
 ///
-/// * `bool` - True when the interior holds `ERROR` or `WARN`.
+/// * `bool` - True when the interior holds `ERROR: ` or `WARN: `.
 fn raw_interior_has_marker(chars: &[char], content: usize, past: usize, hashes: usize) -> bool {
     interior_has_marker(
         chars,
@@ -127,7 +127,7 @@ fn raw_interior_has_marker(chars: &[char], content: usize, past: usize, hashes: 
     )
 }
 
-/// True if the char span holds an `ERROR` or `WARN` marker.
+/// True if the char span holds an `ERROR: ` or `WARN: ` marker.
 ///
 /// # Arguments
 ///
@@ -141,7 +141,7 @@ fn raw_interior_has_marker(chars: &[char], content: usize, past: usize, hashes: 
 fn interior_has_marker(chars: &[char], start: usize, end: usize) -> bool {
     chars.get(start..end).is_some_and(|span| {
         let text: String = span.iter().collect();
-        text.contains("ERROR") || text.contains("WARN")
+        text.contains("ERROR: ") || text.contains("WARN: ")
     })
 }
 
@@ -250,19 +250,44 @@ mod tests {
     #[test]
     fn literals_classify() {
         assert_eq!(
-            open_and_marked("eprintln!(\"ERROR boom\");"),
+            open_and_marked("eprintln!(\"ERROR: boom\");"),
             Some(true),
             "plain markers pass"
         );
         assert_eq!(
-            open_and_marked("eprintln!(r#\"WARN raw\"#);"),
+            open_and_marked("eprintln!(r#\"WARN: raw\"#);"),
             Some(true),
             "raw markers pass"
         );
         assert_eq!(
-            open_and_marked("eprintln!(b\"WARN bytes\");"),
+            open_and_marked("eprintln!(b\"WARN: bytes\");"),
             Some(true),
             "byte markers pass"
+        );
+        assert_eq!(
+            open_and_marked("eprintln!(\"failed ERROR: boom\");"),
+            Some(true),
+            "markers anywhere in the literal pass"
+        );
+        assert_eq!(
+            open_and_marked("eprintln!(\"ERROR boom\");"),
+            Some(false),
+            "bare ERROR without colon-space misses"
+        );
+        assert_eq!(
+            open_and_marked("eprintln!(\"WARN retrying\");"),
+            Some(false),
+            "bare WARN without colon-space misses"
+        );
+        assert_eq!(
+            open_and_marked("eprintln!(\"ERROR:\");"),
+            Some(false),
+            "lone colon without trailing space misses"
+        );
+        assert_eq!(
+            open_and_marked("eprintln!(\"ERROR:boom\");"),
+            Some(false),
+            "missing space after colon misses"
         );
         assert_eq!(
             open_and_marked("eprintln!(\"hello\");"),
@@ -290,7 +315,7 @@ mod tests {
             "block comments stay silent"
         );
         assert_eq!(
-            open_and_marked("eprintln!(/* pad */ \"ERROR boom\");"),
+            open_and_marked("eprintln!(/* pad */ \"ERROR: boom\");"),
             Some(true),
             "comments before the literal scan through"
         );
