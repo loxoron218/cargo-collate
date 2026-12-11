@@ -35,7 +35,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `enum_variants` | Enum variants at call sites; import variants via nested `use` instead. |
 | `eprintln_hits` | `eprintln!` without `ERROR` or `WARN` in the first literal; use `println!` for non-errors or add `ERROR`/`WARN` instead. |
 | `expect_hits` | Expect attributes; fix lints instead of suppressing them. |
-| `field_blank_hits` | Unnecessary blank lines between enum and struct fields; keep field lists contiguous. |
+| `field_blank_hits` | Field lists stay contiguous; no blank lines. |
 | `first_occurrence_alias` | Import alias on first occurrence; keep the first import plain and alias subsequent colliding imports instead. |
 | `generic_dirs` | Generic module directories and file names across `src/`, `tests/`, `benches/`; group by capability/domain instead. |
 | `hardcoded_radii` | Hardcoded radii; avoid literal corner radii in gtk4-rs and libadwaita code and CSS strings. |
@@ -75,6 +75,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `test_helper_order` | Helper functions inside mod tests must come before `#[test]` functions. |
 | `test_module_bottom` | Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after. |
 | `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, Mutex/RwLock, OnceLock, or Arc instead. |
+| `type_blank_hits` | Keep a blank line after each type body. |
 | `underscore_idents` | Underscore-prefixed identifiers; use meaningful names instead of discards. |
 | `unnecessary_aliases` | Unnecessary import aliases; remove `as` without conflicts. |
 | `unnecessary_errors` | Unnecessary Errors sections; non-Result items and private test items never require them. Complements `clippy::missing_errors_doc`. |

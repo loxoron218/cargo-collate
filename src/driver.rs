@@ -21,10 +21,11 @@ use crate::{
         dependencies::default_features_hits,
         expect::expect_hits,
         hygiene::{
-            comment_blank::doc_blank_hits, comment_split::split_mod_doc_hits, dot_ok::dot_ok_hits,
-            eprintln::eprintln_hits, field_blank::field_blank_hits,
-            let_underscore::let_underscore_hits, low_log::low_log_hits, parent_path::parent_hits,
-            path_include::path_include_hits, scoped_pub::scoped_pub_hits,
+            body_gap::type_blank_hits, comment_blank::doc_blank_hits,
+            comment_split::split_mod_doc_hits, dot_ok::dot_ok_hits, eprintln::eprintln_hits,
+            field_blank::field_blank_hits, let_underscore::let_underscore_hits,
+            low_log::low_log_hits, parent_path::parent_hits, path_include::path_include_hits,
+            scoped_pub::scoped_pub_hits,
         },
         layout::{deep_nesting, long_files},
         leaks::leak_hits,
@@ -110,8 +111,13 @@ pub fn check_name_rules(
     );
     fail |= show(
         output,
-        "Unnecessary blank lines between enum and struct fields; keep field lists contiguous.",
+        "Field lists stay contiguous; no blank lines.",
         &field_blank_hits(files),
+    );
+    fail |= show(
+        output,
+        "Keep a blank line after each type body.",
+        &type_blank_hits(files),
     );
     fail
 }
@@ -203,22 +209,6 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
         "Unnecessary import aliases; remove as without conflicts.",
         &unnecessary_aliases(files),
     );
-    fail |= check_alias_rules(output, files);
-    fail
-}
-
-/// Import alias consistency rules.
-///
-/// # Arguments
-///
-/// * `output` - Findings buffer to append sections to.
-/// * `files` - Loaded sources under analysis.
-///
-/// # Returns
-///
-/// * `bool` - True when any rule reported findings.
-pub fn check_alias_rules(output: &mut String, files: &[SourceFile]) -> bool {
-    let mut fail = false;
     fail |= show(
         output,
         "Inconsistent aliases for the same import; keep one alias per path across files.",

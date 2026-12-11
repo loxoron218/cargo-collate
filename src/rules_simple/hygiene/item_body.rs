@@ -54,7 +54,8 @@ fn is_body_head(tracker: &ItemBodyTracker, code: &str) -> bool {
 /// `trait`, `type`, `const`, `static`, `use`, `macro`, plus `union` and
 /// `extern` which also open items. Reference: Rust Reference items
 /// (`doc.rust-lang.org/reference/items.html`).
-fn is_other_head(code: &str) -> bool {
+#[must_use]
+pub fn is_other_head(code: &str) -> bool {
     [
         "fn", "impl", "mod", "trait", "type", "const", "static", "use", "macro", "union", "extern",
     ]

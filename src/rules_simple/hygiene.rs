@@ -7,9 +7,11 @@
 //! flags misplaced stderr output with call shapes in `eprintln_call` and
 //! literal scanning in `eprintln_literal`, `comment_blank` flags missing blanks above
 //! docs, `comment_split` flags split docs, `field_blank` flags blank lines inside
-//! struct and enum bodies, and `let_underscore` flags
+//! struct and enum bodies, `body_gap` flags missing blanks after struct and
+//! enum bodies, and `let_underscore` flags
 //! let-underscore discards.
 
+pub mod body_gap;
 pub mod comment_blank;
 pub mod comment_split;
 pub mod dot_ok;
