@@ -4,7 +4,7 @@ use crate::{
     lexer::marker::cut_line_comment,
     rules_simple::sync::{
         detect::{is_ident_byte, is_word_start, skip_ws},
-        locks::{UseBlock, block_thread_names, collect_use_blocks},
+        locks::{UseBlock, collect_use_blocks},
     },
     scan::SourceFile,
 };
@@ -136,9 +136,52 @@ pub fn use_blocks_with(
     (blocks, names)
 }
 
-/// Blocks and per-block thread-unsafe names of one file.
-pub fn use_blocks_with_thread_unsafe(file: &SourceFile) -> (Vec<UseBlock>, Vec<Vec<String>>) {
-    use_blocks_with(file, block_thread_names)
+/// True if `code` uses any imported family name bare.
+#[must_use]
+pub fn bare_any_use(code: &str, names: &[String]) -> bool {
+    names.iter().any(|name| has_bare_name(code, name))
+}
+
+/// True if `tail` breaks a family rule under imported `names`.
+///
+/// # Arguments
+///
+/// * `tail` - Comment-stripped code line.
+/// * `names` - Imported local names resolved from `use` statements.
+/// * `explicit` - Matcher for fully qualified family paths.
+///
+/// # Returns
+///
+/// * `bool` - True on an explicit path hit or a resolved bare-name use.
+#[must_use]
+pub fn family_violates(tail: &str, names: &[String], explicit: fn(&str) -> bool) -> bool {
+    explicit(tail) || (!names.is_empty() && bare_any_use(tail, names))
+}
+
+/// Shared findings for one import family across files.
+///
+/// # Arguments
+///
+/// * `files` - Scanned source files.
+/// * `names_of` - Local names pulled by one joined `use` statement.
+/// * `violates` - True when a code tail breaks the family rule.
+///
+/// # Returns
+///
+/// * `Vec<String>` - Hit lines for imports plus resolved bare and qualified uses.
+#[must_use]
+pub fn family_hits(
+    files: &[SourceFile],
+    names_of: fn(&str) -> Vec<String>,
+    violates: fn(&str, &[String]) -> bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for file in files {
+        let (blocks, per_block) = use_blocks_with(file, names_of);
+        let names = collect_names(file, &blocks, per_block, &mut out);
+        check_body_with(file, &blocks, &names, &mut out, violates);
+    }
+    out
 }
 
 /// Collect banned names from use blocks, pushing import hits to `out`.

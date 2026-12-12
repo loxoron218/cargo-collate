@@ -32,7 +32,7 @@ use crate::{
         manifest::stray_mod_rs,
         naming::{collision::duplicate_stems, grouping::generic_dirs},
         num_traits::convert_hits::unnecessary_num_traits_hits,
-        sync::thread_hits::thread_unsafe_hits,
+        sync::{arc_hits::arc_hits, thread_hits::thread_unsafe_hits},
         underscore::underscore_idents,
     },
     rules_ui::{
@@ -194,8 +194,14 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "Thread-unsafe Cell/RefCell/Rc; use Atomics, Mutex/RwLock, OnceLock, or Arc instead.",
+        "Thread-unsafe Cell/RefCell/Rc; use Atomics, OnceLock, or Mutex/RwLock instead.",
         &thread_unsafe_hits(files),
+    );
+    fail |= show(
+        output,
+        "Arc shared ownership; use scoped borrows, atomics, OnceLock/LazyLock, RwLock/Mutex, Cow, \
+         or Box instead.",
+        &arc_hits(files),
     );
     fail |= show(
         output,

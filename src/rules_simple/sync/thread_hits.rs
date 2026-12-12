@@ -3,37 +3,21 @@
 use crate::{
     rules_simple::sync::{
         detect::has_thread_unsafe,
-        hits::{check_body_with, collect_names, has_bare_name, use_blocks_with_thread_unsafe},
+        hits::{family_hits, family_violates},
+        locks::block_thread_names,
     },
     scan::SourceFile,
 };
 
-/// True if `code` uses any imported thread-unsafe name bare.
-fn bare_thread_use(code: &str, thread_names: &[String]) -> bool {
-    thread_names.iter().any(|name| has_bare_name(code, name))
-}
-
 /// True if `tail` violates the thread-unsafe rule under imported `names`.
 fn line_violates(tail: &str, names: &[String]) -> bool {
-    has_thread_unsafe(tail) || (!names.is_empty() && bare_thread_use(tail, names))
+    family_violates(tail, names, has_thread_unsafe)
 }
 
-/// Thread-unsafe `Cell`, `RefCell`, and `Rc` uses; use atomics, `Mutex`/`RwLock`, `OnceLock`, or
-/// `Arc` instead.
-#[must_use]
+/// Thread-unsafe `Cell`, `RefCell`, and `Rc` uses; use atomics, `OnceLock`, or `Mutex`/`RwLock`
+/// instead.
 pub fn thread_unsafe_hits(files: &[SourceFile]) -> Vec<String> {
-    let mut out = Vec::new();
-    for file in files {
-        check_file_thread_unsafe(file, &mut out);
-    }
-    out
-}
-
-/// Append thread-unsafe findings of one file to `out`.
-fn check_file_thread_unsafe(file: &SourceFile, out: &mut Vec<String>) {
-    let (blocks, per_block) = use_blocks_with_thread_unsafe(file);
-    let names = collect_names(file, &blocks, per_block, out);
-    check_body_with(file, &blocks, &names, out, line_violates);
+    family_hits(files, block_thread_names, line_violates)
 }
 
 #[cfg(test)]

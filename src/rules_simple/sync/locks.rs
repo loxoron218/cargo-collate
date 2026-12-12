@@ -4,7 +4,7 @@ use crate::{
     lexer::marker::cut_line_comment,
     rules_imports::rank::is_use_start,
     rules_simple::sync::detect::{
-        CELL_ITEMS, CELL_ROOTS, RC_ITEMS, RC_ROOTS, is_ident_byte, is_word_start,
+        ARC_FAMILIES, PathFamily, THREAD_FAMILIES, is_ident_byte, is_word_start,
     },
     scan::SourceFile,
 };
@@ -213,8 +213,8 @@ pub fn leaf_alias(leaf: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// True if `segments` name a thread-unsafe item or glob under cell/rc roots.
-fn is_thread_path(segments: &[String], last: &str) -> bool {
+/// True if `segments` name an item or glob from any of `families`.
+fn is_family_path(segments: &[String], last: &str, families: &[PathFamily]) -> bool {
     if segments.len() != 3 {
         return false;
     }
@@ -230,43 +230,42 @@ fn is_thread_path(segments: &[String], last: &str) -> bool {
     if tail.as_str() != last {
         return false;
     }
-    CELL_ROOTS
-        .iter()
-        .chain(RC_ROOTS.iter())
-        .any(|(root, module)| head.as_str() == *root && mid.as_str() == *module)
+    families.iter().any(|family| {
+        family
+            .roots
+            .iter()
+            .any(|(root, module)| head.as_str() == *root && mid.as_str() == *module)
+    })
 }
 
-/// Items a glob on `segments` pulls in, if any.
-fn thread_glob_items(segments: &[String]) -> Option<&'static [&'static str]> {
+/// Items a glob on `segments` pulls in from any of `families`, if any.
+fn family_glob_items(
+    segments: &[String],
+    families: &[PathFamily],
+) -> Option<&'static [&'static str]> {
     if segments.len() != 3 {
         return None;
     }
     let head = segments.first()?.as_str();
     let mid = segments.get(1)?.as_str();
-    if CELL_ROOTS
-        .iter()
-        .any(|(root, module)| head == *root && mid == *module)
-    {
-        return Some(&CELL_ITEMS);
-    }
-    if RC_ROOTS
-        .iter()
-        .any(|(root, module)| head == *root && mid == *module)
-    {
-        return Some(&RC_ITEMS);
-    }
-    None
+    families.iter().find_map(|family| {
+        family
+            .roots
+            .iter()
+            .any(|(root, module)| head == *root && mid == *module)
+            .then_some(family.items)
+    })
 }
 
-/// True if `leaf` is a thread-unsafe glob import.
-fn is_thread_glob(leaf: &str) -> bool {
-    is_thread_path(&leaf_segments(leaf), "*")
+/// True if `leaf` is a glob import from any of `families`.
+fn is_family_glob(leaf: &str, families: &[PathFamily]) -> bool {
+    is_family_path(&leaf_segments(leaf), "*", families)
 }
 
-/// Local name when `leaf` imports a thread-unsafe item, if any.
-fn thread_local(leaf: &str) -> Option<String> {
+/// Local name when `leaf` imports an item from any of `families`, if any.
+fn family_local(leaf: &str, families: &[PathFamily]) -> Option<String> {
     let segments = leaf_segments(leaf);
-    let items = thread_glob_items(&segments)?;
+    let items = family_glob_items(&segments, families)?;
     let tail = segments.get(2)?;
     if !items.contains(&tail.as_str()) {
         return None;
@@ -277,44 +276,65 @@ fn thread_local(leaf: &str) -> Option<String> {
     Some(tail.clone())
 }
 
-/// Push the thread-unsafe name of `leaf` to `out`, if any.
-fn extend_thread_name(leaf: &str, out: &mut Vec<String>) {
-    if let Some(name) = thread_local(leaf) {
+/// Push the family name of `leaf` to `out`, if any.
+fn extend_family_name(leaf: &str, families: &[PathFamily], out: &mut Vec<String>) {
+    if let Some(name) = family_local(leaf, families) {
         out.push(name);
     }
 }
 
 /// Push every item of `items` to `out`.
-fn push_thread_items(items: &[&str], out: &mut Vec<String>) {
+fn push_family_items(items: &[&str], out: &mut Vec<String>) {
     for name in items {
         out.push((*name).to_owned());
     }
 }
 
-/// Push globbed items of `segments` to `out`, if any.
-fn push_glob_segments(segments: &[String], out: &mut Vec<String>) {
-    if let Some(items) = thread_glob_items(segments) {
-        push_thread_items(items, out);
+/// Push globbed items of `segments` from any of `families` to `out`, if any.
+fn push_family_glob(segments: &[String], families: &[PathFamily], out: &mut Vec<String>) {
+    if let Some(items) = family_glob_items(segments, families) {
+        push_family_items(items, out);
     }
 }
 
-/// Push every globbed thread-unsafe name of `leaf` to `out`, if any.
-fn extend_thread_glob(leaf: &str, out: &mut Vec<String>) {
-    if is_thread_glob(leaf) {
-        push_glob_segments(&leaf_segments(leaf), out);
+/// Push every globbed family name of `leaf` to `out`, if any.
+fn extend_family_glob(leaf: &str, families: &[PathFamily], out: &mut Vec<String>) {
+    if is_family_glob(leaf, families) {
+        push_family_glob(&leaf_segments(leaf), families, out);
     } else {
-        extend_thread_name(leaf, out);
+        extend_family_name(leaf, families, out);
     }
+}
+
+/// Local names a joined `use` statement pulls in from any of `families`.
+///
+/// # Arguments
+///
+/// * `joined` - Joined statement code without line comments.
+/// * `families` - Root and item families to match.
+///
+/// # Returns
+///
+/// * `Vec<String>` - Local names pulled in from the families.
+#[must_use]
+pub fn block_names_for(joined: &str, families: &[PathFamily]) -> Vec<String> {
+    let mut out = Vec::new();
+    for leaf in expand_use_body(&use_body(joined)) {
+        extend_family_glob(&leaf, families, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Local thread-unsafe names a joined `use` statement pulls in.
 #[must_use]
 pub fn block_thread_names(joined: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for leaf in expand_use_body(&use_body(joined)) {
-        extend_thread_glob(&leaf, &mut out);
-    }
-    out.sort();
-    out.dedup();
-    out
+    block_names_for(joined, &THREAD_FAMILIES)
+}
+
+/// Local shared-ownership names a joined `use` statement pulls in.
+#[must_use]
+pub fn block_arc_names(joined: &str) -> Vec<String> {
+    block_names_for(joined, &ARC_FAMILIES)
 }

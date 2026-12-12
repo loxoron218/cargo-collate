@@ -1,5 +1,6 @@
-//! Thread-unsafe cell and rc detectors.
+//! Thread-unsafe cell, rc, and shared-ownership arc detectors.
 
+pub mod arc_hits;
 pub mod detect;
 pub mod hits;
 pub mod locks;

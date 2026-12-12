@@ -22,6 +22,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 
 | Lint | Rule |
 | --- | --- |
+| `arc_hits` | Arc shared ownership; use scoped borrows, atomics, OnceLock/LazyLock, RwLock/Mutex, Cow, or Box instead. |
 | `boxed_error` | Boxed dyn Error in libraries, including `as`-aliased and plain-import spellings; use typed error enums instead. |
 | `builder_pattern_hits` | Widget builders without `css_classes` and `tooltip_text`, redundant focus restatements (`.can_focus(true)`; `.can_focus(false)` where the widget init already disables focus); direct construction or post-build setters; use the builder pattern instead, or `glib::Object::builder::<T>()` for types without a generated builder. |
 | `circular_deps` | Circular module dependencies outside parent-child aggregation; split shared items into a separate module instead. |
@@ -74,7 +75,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `string_payload_hits` | String-only error payloads in error enums; use typed context with a cause instead. |
 | `test_helper_order` | Helper functions inside mod tests must come before `#[test]` functions. |
 | `test_module_bottom` | Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after. |
-| `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, Mutex/RwLock, OnceLock, or Arc instead. |
+| `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, OnceLock, or Mutex/RwLock instead. |
 | `type_blank_hits` | Keep a blank line after each type body. |
 | `underscore_idents` | Underscore-prefixed identifiers; use meaningful names instead of discards. |
 | `unnecessary_aliases` | Unnecessary import aliases; remove `as` without conflicts. |
