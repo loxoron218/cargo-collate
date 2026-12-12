@@ -1,7 +1,8 @@
 //! Helper ordering inside test modules.
 //!
-//! Helpers before tests; any helper `fn` after the first `#[test]` (or
-//! `::test` runner) `fn` in the same inline `cfg(test)` module flags.
+//! Helpers before tests; any helper `fn` after the first test-runner `fn`
+//! (`#[test]`, `::test` runners, `#[tokio_test]`) in the same inline
+//! `cfg(test)` module flags.
 
 use crate::{
     lexer::{
@@ -18,8 +19,11 @@ use crate::{
 
 /// True if comment-free `code` opens a test attribute.
 ///
-/// Matches plain `#[test]` and path-qualified `::test` runners such as
-/// `#[tokio::test]`; `cfg` markers stay excluded.
+/// Matches plain `#[test]`, path-qualified `::test` runners such as
+/// `#[tokio::test]` or `#[gtk::test]`, and the single-segment `#[tokio_test]`
+/// runner; `cfg` markers stay excluded. Foreign markers (`#[rstest]`,
+/// `#[case]` / `#[test_case]`, `#[wasm_bindgen_test]`, `#[parametrized]`,
+/// `#[bench]`) stay helpers, mirroring the ordering rule.
 ///
 /// # Arguments
 ///
@@ -30,7 +34,9 @@ use crate::{
 /// * `bool` - True for test attributes.
 fn is_test_attr_line(code: &str) -> bool {
     let trimmed = code.trim_start();
-    trimmed.starts_with("#[") && !has_word(code, "cfg") && has_word(code, "test")
+    trimmed.starts_with("#[")
+        && !has_word(code, "cfg")
+        && (has_word(code, "test") || has_word(code, "tokio_test"))
 }
 
 /// True if a test marker attaches above the `fn` at `idx`.
@@ -68,7 +74,8 @@ fn attached_test_above(file: &SourceFile, idx: usize) -> bool {
 
 /// True if the `fn` at `idx` carries a test attribute.
 ///
-/// Same-line markers count alongside attached lines above.
+/// Same-line markers count alongside attached lines above. Shared with the
+/// test-entry return-type rule so both lints agree on what a test is.
 ///
 /// # Arguments
 ///
@@ -78,7 +85,8 @@ fn attached_test_above(file: &SourceFile, idx: usize) -> bool {
 /// # Returns
 ///
 /// * `bool` - True for test functions.
-fn is_test_fn(file: &SourceFile, idx: usize) -> bool {
+#[must_use]
+pub fn is_test_fn(file: &SourceFile, idx: usize) -> bool {
     let Some(stripped) = file.stripped.get(idx) else {
         return false;
     };
@@ -171,8 +179,7 @@ fn file_hits(file: &SourceFile) -> Vec<String> {
 /// Helpers declared after tests inside test modules.
 ///
 /// Every inline `cfg(test)` module lists helper `fn` items before the first
-/// `#[test]` (or `::test` runner) `fn`; later helpers flag at their
-/// declaration line.
+/// test-runner `fn`; later helpers flag at their declaration line.
 ///
 /// # Arguments
 ///

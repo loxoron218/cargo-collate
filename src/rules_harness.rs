@@ -14,6 +14,7 @@ pub mod suite_bottom;
 pub mod suite_comments;
 pub mod suite_mod_inner;
 pub mod suite_order;
+pub mod suite_result;
 
 #[cfg(test)]
 mod checks;
@@ -24,6 +25,7 @@ use crate::{
         mod_groups::mixed_mod_groups, order::module_order, parent_gate::ungated_test_modules,
         stray_comment::stray_test_comments, string_payload::string_payload_hits,
         suite_bottom::test_module_bottom, suite_order::test_helper_order,
+        suite_result::test_result_hits,
     },
     rules_simple::cfg_harness::{cfg_test_files, multi_cfg_files},
     scan::{SourceFile, Warning, load::load_files},
@@ -104,6 +106,12 @@ pub fn check_test_rules(
         output,
         "Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after.",
         &test_module_bottom(files),
+    );
+    fail |= show(
+        output,
+        "Test entries returning `Result`; return `()` and use `assert!`/`assert_eq!` with \
+         typed-`Result` helpers instead.",
+        &test_result_hits(files),
     );
     fail
 }

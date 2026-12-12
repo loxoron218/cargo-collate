@@ -74,6 +74,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `string_payload_hits` | String-only error payloads in error enums; use typed context with a cause instead. |
 | `test_helper_order` | Helper functions inside mod tests must come before `#[test]` functions. |
 | `test_module_bottom` | Test module not at bottom; keep #[cfg(test)] mod tests last with only blanks after. |
+| `test_result_hits` | Test entries returning `Result`; return `()` and use `assert!`/`assert_eq!` with typed-`Result` helpers instead. |
 | `thread_unsafe_hits` | Thread-unsafe Cell/RefCell/Rc; use Atomics, OnceLock, or Mutex/RwLock instead. |
 | `type_blank_hits` | Keep a blank line after each type body. |
 | `underscore_idents` | Underscore-prefixed identifiers; use meaningful names instead of discards. |
