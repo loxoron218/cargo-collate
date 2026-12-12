@@ -3,7 +3,7 @@
 //! Parent index for the capability. Shared line scanning and marker helpers
 //! live here while `dot_ok` flags error swallows, `parent_path` flags
 //! `super::` paths, `scoped_pub` flags restricted visibility, `path_include`
-//! flags path attributes, `low_log` flags low-level logging, `eprintln`
+//! flags path attributes, `eprintln`
 //! flags misplaced stderr output with call shapes in `eprintln_call` and
 //! literal scanning in `eprintln_literal`, `comment_blank` flags missing blanks above
 //! docs, `comment_split` flags split docs, `field_blank` flags blank lines inside
@@ -21,7 +21,6 @@ pub mod eprintln_literal;
 pub mod field_blank;
 pub mod item_body;
 pub mod let_underscore;
-pub mod low_log;
 pub mod parent_path;
 pub mod path_include;
 pub mod scoped_pub;

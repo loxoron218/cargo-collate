@@ -46,7 +46,6 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `let_underscore` | Let-underscore discards; handle values explicitly instead of discarding them. |
 | `line_comments` | Remove all line comments. |
 | `long_files` | Source files over limit (400 lines); trim unnecessary lines first, split into smaller modules when no longer possible. |
-| `low_log_hits` | Low-level logging; use `info`, `warn`, or `error` for significant events. |
 | `missing_context` | Bare `?` without context; use `.context()` or `.with_context()`. |
 | `missing_fn_docs` | Functions without attached docs; every fn outside test code needs `///`, std methods exempt. Complements `clippy::missing_docs_in_private_items`. |
 | `missing_errors` | Missing Errors sections; private non-test Result functions require them. Complements `clippy::missing_errors_doc`. |
