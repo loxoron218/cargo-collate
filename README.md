@@ -32,6 +32,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `doc_args_returns` | Documented arguments/returns mismatch signature; sync # Arguments bullets and # Returns with the fn signature. |
 | `doc_blank_hits` | Doc comments without a preceding blank line; separate `///` blocks with an empty line. |
 | `dot_ok_hits` | Dot-ok error swallows; propagate errors with context instead. |
+| `duplicate_doc_sections` | Duplicate `# Arguments`, `# Errors`, or `# Panics` sections; keep one of each per fn doc block. |
 | `duplicate_stems` | Duplicate module stems across `src/`, `tests/`, `benches/`; keep every file name unique codebase-wide. |
 | `enum_variants` | Enum variants at call sites; import variants via nested `use` instead. |
 | `eprintln_hits` | `eprintln!` without `ERROR: ` or `WARN: ` in the first literal; use `println!` for non-errors or add `ERROR: `/`WARN: ` instead. |

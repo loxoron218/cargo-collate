@@ -4,6 +4,7 @@
 //! file keeps the shared signature helpers plus the detector tests.
 
 pub mod args_returns;
+pub mod duplicate_sections;
 pub mod item_args;
 pub mod keywords;
 pub mod missing_headers;

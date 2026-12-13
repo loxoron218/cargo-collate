@@ -6,6 +6,7 @@ use crate::{
     report::show,
     rules_annotations::{
         args_returns::doc_args_returns,
+        duplicate_sections::duplicate_doc_sections,
         missing_headers::{missing_fn_docs, module_header::missing_mod_docs},
         missing_sections::{missing_errors, missing_panics},
         must_use::unnecessary_must_use,
@@ -88,6 +89,12 @@ pub fn check_doc_rules(output: &mut String, files: &[SourceFile]) -> bool {
         "Documented arguments/returns mismatch signature; sync # Arguments bullets and # Returns \
          with the fn signature.",
         &doc_args_returns(files),
+    );
+    fail |= show(
+        output,
+        "Duplicate `# Arguments`, `# Errors`, or `# Panics` sections; keep one of each per fn doc \
+         block.",
+        &duplicate_doc_sections(files),
     );
     fail |= show(
         output,
