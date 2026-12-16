@@ -11,6 +11,7 @@ use crate::{
         first_alias::first_occurrence_alias, inconsistent::inconsistent_aliases,
         unnecessary_aliases,
     },
+    rules_async_trait::async_trait_bounds,
     rules_cycles::circular_deps,
     rules_imports::{mixed_import_groups, stray::stray_uses},
     rules_paths::{enum_variants, prelude::prelude_groups, qualified_paths},
@@ -117,6 +118,14 @@ pub fn check_name_rules(
         output,
         "Keep a blank line after each type body.",
         &type_blank_hits(files),
+    );
+    fail |= show(
+        output,
+        "Async traits without Send + Sync + 'static bounds or Send futures, including boxed dyn \
+         Future, associated-type, and resolved-alias returns in traits and impls; declare the \
+         supertraits and return impl Future + Send. Borrowing boxed futures (+ '_) are excused \
+         'static; unresolved names stay silent.",
+        &async_trait_bounds(files),
     );
     fail
 }

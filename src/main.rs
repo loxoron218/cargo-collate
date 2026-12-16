@@ -18,6 +18,7 @@ pub mod lexer;
 pub mod report;
 pub mod rules_alias;
 pub mod rules_annotations;
+pub mod rules_async_trait;
 pub mod rules_cycles;
 pub mod rules_harness;
 pub mod rules_imports;

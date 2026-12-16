@@ -23,6 +23,7 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | Lint | Rule |
 | --- | --- |
 | `arc_hits` | Arc shared ownership; use scoped borrows, atomics, OnceLock/LazyLock, RwLock/Mutex, Cow, or Box instead. |
+| `async_trait_bounds` | Async traits without `Send + Sync + 'static` bounds or `Send` futures, including boxed dyn `Future`, associated-type, and resolved-alias returns in traits and impls; declare the supertraits and return `impl Future + Send`. Borrowing boxed futures (`+ '_`) are excused `'static`; unresolved names stay silent. |
 | `boxed_error` | Boxed dyn Error in libraries, including `as`-aliased and plain-import spellings; use typed error enums instead. |
 | `builder_pattern_hits` | Widget builders without `css_classes` and `tooltip_text`, redundant focus restatements (`.can_focus(true)`; `.can_focus(false)` where the widget init already disables focus); direct construction or post-build setters; use the builder pattern instead, or `glib::Object::builder::<T>()` for types without a generated builder. |
 | `circular_deps` | Circular module dependencies outside parent-child aggregation; split shared items into a separate module instead. |

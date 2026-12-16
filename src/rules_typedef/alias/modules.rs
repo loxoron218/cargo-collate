@@ -158,7 +158,8 @@ fn step_segment(module: &mut Vec<String>, part: &str, first: bool, seg: &str) ->
 /// `crate`/`$crate` root at the crate; `super` climbs (past the root
 /// stays unresolved); `self` stays; a leading segment matching `seg`
 /// re-roots an own-crate self-import; anything else is foreign.
-fn resolve_prefix(prefix: &[String], file_module: &[String], seg: &str) -> Option<Vec<String>> {
+#[must_use]
+pub fn resolve_prefix(prefix: &[String], file_module: &[String], seg: &str) -> Option<Vec<String>> {
     let mut module = file_module.to_vec();
     let mut first = true;
     for part in prefix {
