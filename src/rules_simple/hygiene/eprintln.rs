@@ -1,14 +1,14 @@
 //! Misplaced stderr-output detectors.
 //!
-//! Flags `eprintln!` calls whose first literal lacks `ERROR: ` and `WARN: `
-//! so plain diagnostics move to `println!`; call-shape detection lives
-//! in `eprintln_call` while literal scanning lives in `eprintln_literal`.
+//! Flags `eprintln!` calls whose first literal lacks `ERROR: ` or `WARN: `
+//! so plain diagnostics move to `println!`. `diagnostic_stream` flags
+//! `WARN: ` messages containing error indicators, while call-shape detection
+//! lives in `print_call` and literal scanning lives in `print_literal`.
 
 use crate::{
-    lexer::{literal::strip_strings, marker::cut_line_comment},
     rules_simple::hygiene::{
-        eprintln_call::has_eprintln_call,
-        eprintln_literal::{first_literal_has_marker, macro_open_end},
+        print_call::{PrintMacro::Eprintln, line_has_print_call},
+        print_literal::{first_literal_text, macro_open_ends},
     },
     scan::{SourceFile, collect_line_hits},
 };
@@ -29,16 +29,16 @@ use crate::{
 #[must_use]
 pub fn eprintln_hits(files: &[SourceFile]) -> Vec<String> {
     collect_line_hits(files, |_, _, line, code| {
-        let blanked = strip_strings(code);
-        let tail = cut_line_comment(&blanked);
-        has_eprintln_call(tail) && is_misplaced(line)
+        line_has_print_call(code) && is_misplaced(line)
     })
 }
 
-/// True if `line` holds an `eprintln!` missing its marker.
+/// True if `line` holds an unmarked `eprintln!`.
 ///
-/// A macro that never resolves outside strings stays silent to avoid
-/// false positives.
+/// `WARN: ` calls defer error-indicator checks to `diagnostic_stream` so
+/// each misplaced line is reported once. Missing, non-literal, or split
+/// literals count as unmarked. A macro that never resolves outside strings
+/// stays silent to avoid false positives.
 ///
 /// # Arguments
 ///
@@ -46,13 +46,14 @@ pub fn eprintln_hits(files: &[SourceFile]) -> Vec<String> {
 ///
 /// # Returns
 ///
-/// * `bool` - True when the first literal lacks both markers.
+/// * `bool` - True when any `eprintln!` first literal lacks both markers.
 fn is_misplaced(line: &str) -> bool {
     let chars: Vec<char> = line.chars().collect();
-    let Some(open) = macro_open_end(&chars) else {
-        return false;
-    };
-    !first_literal_has_marker(&chars, open)
+    macro_open_ends(&chars).into_iter().any(|(kind, open)| {
+        kind == Eprintln
+            && first_literal_text(&chars, open)
+                .is_none_or(|text| !text.contains("ERROR: ") && !text.contains("WARN: "))
+    })
 }
 
 #[cfg(test)]
@@ -66,13 +67,31 @@ mod tests {
             &[
                 "fn f() {",
                 "    eprintln!(\"ERROR: disk full\");",
-                "    eprintln!(\"WARN: retrying\");",
                 "    eprintln!(\"ERROR: {}\", code);",
+                "}",
+            ],
+        )];
+        assert!(
+            eprintln_hits(&files).is_empty(),
+            "error markers stay silent"
+        );
+    }
+
+    #[test]
+    fn warning_markers_defer() {
+        let files = vec![test_file(
+            "src/a.rs",
+            &[
+                "fn f() {",
+                "    eprintln!(\"WARN: retrying\");",
                 "    eprintln!(r#\"WARN: raw\"#);",
                 "}",
             ],
         )];
-        assert!(eprintln_hits(&files).is_empty(), "markers stay silent");
+        assert!(
+            eprintln_hits(&files).is_empty(),
+            "warning markers defer to diagnostic_stream"
+        );
     }
 
     #[test]
@@ -102,10 +121,11 @@ mod tests {
                 "    eprintln!(\"{}\", value);",
                 "    eprintln!(err);",
                 "    eprintln!();",
+                "    println!(\"ok\"); eprintln!(\"hello\");",
                 "}",
             ],
         )];
-        assert_eq!(eprintln_hits(&files).len(), 4, "every misuse flags");
+        assert_eq!(eprintln_hits(&files).len(), 5, "every misuse flags");
     }
 
     #[test]

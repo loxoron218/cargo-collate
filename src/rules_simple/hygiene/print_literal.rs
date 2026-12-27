@@ -1,14 +1,14 @@
-//! First-literal scanning for misplaced stderr output.
+//! First-literal scanning for output diagnostics.
 
 use crate::{
     lexer::{
         literal::{quoted_close, raw_open_span},
         marker::block_comment_end,
     },
-    rules_simple::hygiene::eprintln_call::{macro_call_at, skip_ws},
+    rules_simple::hygiene::print_call::{PrintMacro, macro_call_at, skip_ws},
 };
 
-/// Resume index past the `eprintln!(` opener on `chars`, if any.
+/// Resume index past every print macro opener on `chars`.
 ///
 /// Skips string literals and same-line block comments so mentions inside
 /// them never count; a slash-pair marker outside strings ends code for
@@ -21,13 +21,14 @@ use crate::{
 ///
 /// # Returns
 ///
-/// * `Option<usize>` - Resume index past `(`, if the macro opens here.
+/// * `Vec<(PrintMacro, usize)>` - Macro kind and resume index past `(` per opener.
 #[must_use]
-pub fn macro_open_end(chars: &[char]) -> Option<usize> {
+pub fn macro_open_ends(chars: &[char]) -> Vec<(PrintMacro, usize)> {
+    let mut found = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         if is_line_comment(chars, i) {
-            return None;
+            break;
         }
         if let Some(past) = block_comment_end(chars, i) {
             i = past;
@@ -37,48 +38,67 @@ pub fn macro_open_end(chars: &[char]) -> Option<usize> {
             i = past;
             continue;
         }
-        if let Some(past) = macro_call_at(chars, i) {
-            return Some(past);
+        if let Some((kind, past)) = macro_call_at(chars, i) {
+            found.push((kind, past));
+            i = past;
+            continue;
         }
         i = i.saturating_add(1);
     }
-    None
+    found
 }
 
-/// True if the first string literal past `open` carries a marker.
+/// Text of the first string literal past `open`, if closed on this line.
 ///
-/// Only literals opening and closing on this line count; identifiers,
-/// dynamic format args, split literals, and trailing comments miss.
+/// Only plain, byte, and raw literals opening and closing on this line
+/// count; identifiers, dynamic format args, split literals, and trailing
+/// comments return `None`.
 ///
 /// # Arguments
 ///
 /// * `chars` - Character view of the original line.
-/// * `open` - Resume index past the `eprintln!(` opener.
+/// * `open` - Resume index past the print macro `(`.
 ///
 /// # Returns
 ///
-/// * `bool` - True when the first literal holds `ERROR: ` or `WARN: `.
+/// * `Option<String>` - Literal interior without delimiters.
 #[must_use]
-pub fn first_literal_has_marker(chars: &[char], open: usize) -> bool {
+pub fn first_literal_text(chars: &[char], open: usize) -> Option<String> {
     let start = skip_trivia(chars, open);
     if is_line_comment(chars, start) {
-        return false;
+        return None;
     }
     if let Some((hashes, content)) = raw_open_span(chars, start) {
-        return raw_close_past(chars, content, hashes)
-            .is_some_and(|past| raw_interior_has_marker(chars, content, past, hashes));
+        let past = raw_close_past(chars, content, hashes)?;
+        let end = past.saturating_sub(hashes.saturating_add(1));
+        return span_text(chars, content, end);
     }
-    if chars.get(start) == Some(&'"') {
-        let content = start.saturating_add(1);
-        return quoted_close(chars, content)
-            .is_some_and(|past| interior_has_marker(chars, content, past.saturating_sub(1)));
-    }
-    if chars.get(start) == Some(&'b') && chars.get(start.saturating_add(1)) == Some(&'"') {
-        let content = start.saturating_add(2);
-        return quoted_close(chars, content)
-            .is_some_and(|past| interior_has_marker(chars, content, past.saturating_sub(1)));
-    }
-    false
+    let content = if chars.get(start) == Some(&'"') {
+        start.saturating_add(1)
+    } else if chars.get(start) == Some(&'b') && chars.get(start.saturating_add(1)) == Some(&'"') {
+        start.saturating_add(2)
+    } else {
+        return None;
+    };
+    let past = quoted_close(chars, content)?;
+    span_text(chars, content, past.saturating_sub(1))
+}
+
+/// Collect the char span from `start` through `end` into a string.
+///
+/// # Arguments
+///
+/// * `chars` - Character view of the original line.
+/// * `start` - Interior start index.
+/// * `end` - Exclusive interior end index.
+///
+/// # Returns
+///
+/// * `Option<String>` - Interior text when the span stays in bounds.
+fn span_text(chars: &[char], start: usize, end: usize) -> Option<String> {
+    chars
+        .get(start..end)
+        .map(|span| span.iter().collect::<String>())
 }
 
 /// Resume index past the string opening at `i`, if any.
@@ -105,44 +125,6 @@ fn skip_string_at(chars: &[char], i: usize) -> Option<usize> {
         return quoted_close(chars, i.saturating_add(2)).or(Some(chars.len()));
     }
     None
-}
-
-/// True if the raw interior closing at `past` carries a marker.
-///
-/// # Arguments
-///
-/// * `chars` - Character view of the original line.
-/// * `content` - Interior start index.
-/// * `past` - Resume index past the closer.
-/// * `hashes` - Hash count from the opener.
-///
-/// # Returns
-///
-/// * `bool` - True when the interior holds `ERROR: ` or `WARN: `.
-fn raw_interior_has_marker(chars: &[char], content: usize, past: usize, hashes: usize) -> bool {
-    interior_has_marker(
-        chars,
-        content,
-        past.saturating_sub(hashes.saturating_add(1)),
-    )
-}
-
-/// True if the char span holds an `ERROR: ` or `WARN: ` marker.
-///
-/// # Arguments
-///
-/// * `chars` - Character view of the original line.
-/// * `start` - Interior start index.
-/// * `end` - Interior end index.
-///
-/// # Returns
-///
-/// * `bool` - True when either marker appears.
-fn interior_has_marker(chars: &[char], start: usize, end: usize) -> bool {
-    chars.get(start..end).is_some_and(|span| {
-        let text: String = span.iter().collect();
-        text.contains("ERROR: ") || text.contains("WARN: ")
-    })
 }
 
 /// Resume index past the raw-string closer from `content`, if on this line.
@@ -238,86 +220,60 @@ fn is_line_comment(chars: &[char], i: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::rules_simple::hygiene::eprintln_literal::{
-        first_literal_has_marker, macro_open_end,
+    use crate::rules_simple::hygiene::{
+        print_call::PrintMacro::{self, Eprintln, Println},
+        print_literal::{first_literal_text, macro_open_ends},
     };
 
-    fn open_and_marked(line: &str) -> Option<bool> {
+    fn literal(line: &str, kind: PrintMacro) -> Option<String> {
         let chars: Vec<char> = line.chars().collect();
-        macro_open_end(&chars).map(|open| first_literal_has_marker(&chars, open))
+        let open = macro_open_ends(&chars)
+            .into_iter()
+            .find_map(|(found, past)| (found == kind).then_some(past))?;
+        first_literal_text(&chars, open)
     }
 
     #[test]
-    fn literals_classify() {
+    fn literals_extract() {
         assert_eq!(
-            open_and_marked("eprintln!(\"ERROR: boom\");"),
-            Some(true),
-            "plain markers pass"
+            literal("eprintln!(\"ERROR: boom\");", Eprintln).as_deref(),
+            Some("ERROR: boom"),
+            "plain literals extract"
         );
         assert_eq!(
-            open_and_marked("eprintln!(r#\"WARN: raw\"#);"),
-            Some(true),
-            "raw markers pass"
+            literal("println!(r#\"WARN: raw\"#);", Println).as_deref(),
+            Some("WARN: raw"),
+            "raw literals extract"
         );
         assert_eq!(
-            open_and_marked("eprintln!(b\"WARN: bytes\");"),
-            Some(true),
-            "byte markers pass"
+            literal("eprintln!(b\"WARN: bytes\");", Eprintln).as_deref(),
+            Some("WARN: bytes"),
+            "byte literals extract"
         );
         assert_eq!(
-            open_and_marked("eprintln!(\"failed ERROR: boom\");"),
-            Some(true),
-            "markers anywhere in the literal pass"
+            literal("eprintln!(/* pad */ \"ERROR: boom\");", Eprintln).as_deref(),
+            Some("ERROR: boom"),
+            "comments before the literal skip"
         );
         assert_eq!(
-            open_and_marked("eprintln!(\"ERROR boom\");"),
-            Some(false),
-            "bare ERROR without colon-space misses"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(\"WARN retrying\");"),
-            Some(false),
-            "bare WARN without colon-space misses"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(\"ERROR:\");"),
-            Some(false),
-            "lone colon without trailing space misses"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(\"ERROR:boom\");"),
-            Some(false),
-            "missing space after colon misses"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(\"hello\");"),
-            Some(false),
-            "plain text misses"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(\"{}\", value);"),
-            Some(false),
-            "format-only misses"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(err);"),
-            Some(false),
+            literal("eprintln!(err);", Eprintln),
+            None,
             "ident args miss"
         );
         assert_eq!(
-            open_and_marked("let s = \"eprintln!(hoax)\";"),
+            literal("eprintln!(\"{}\", value);", Eprintln).as_deref(),
+            Some("{}"),
+            "format-only literals extract"
+        );
+        assert_eq!(
+            literal("let s = \"eprintln!(hoax)\";", Eprintln),
             None,
             "string mentions stay silent"
         );
         assert_eq!(
-            open_and_marked("/* eprintln!(\"hoax\"); */"),
+            literal("/* eprintln!(\"hoax\"); */", Eprintln),
             None,
             "block comments stay silent"
-        );
-        assert_eq!(
-            open_and_marked("eprintln!(/* pad */ \"ERROR: boom\");"),
-            Some(true),
-            "comments before the literal scan through"
         );
     }
 }

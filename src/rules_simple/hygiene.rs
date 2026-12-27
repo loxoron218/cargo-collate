@@ -4,8 +4,9 @@
 //! live here while `dot_ok` flags error swallows, `parent_path` flags
 //! `super::` paths, `scoped_pub` flags restricted visibility, `path_include`
 //! flags path attributes, `eprintln`
-//! flags misplaced stderr output with call shapes in `eprintln_call` and
-//! literal scanning in `eprintln_literal`, `comment_blank` flags missing blanks above
+//! flags misplaced stderr output with call shapes in `print_call` and
+//! literal scanning in `print_literal`, `diagnostic_stream` flags error
+//! text on stdout and warning markers on stderr, `comment_blank` flags missing blanks above
 //! docs, `comment_split` flags split docs, `field_blank` flags blank lines inside
 //! struct and enum bodies, `body_gap` flags missing blanks after struct and
 //! enum bodies, and `let_underscore` flags
@@ -14,15 +15,16 @@
 pub mod body_gap;
 pub mod comment_blank;
 pub mod comment_split;
+pub mod diagnostic_stream;
 pub mod dot_ok;
 pub mod eprintln;
-pub mod eprintln_call;
-pub mod eprintln_literal;
 pub mod field_blank;
 pub mod item_body;
 pub mod let_underscore;
 pub mod parent_path;
 pub mod path_include;
+pub mod print_call;
+pub mod print_literal;
 pub mod scoped_pub;
 
 use crate::{

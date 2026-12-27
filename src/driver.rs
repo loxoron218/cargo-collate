@@ -23,9 +23,10 @@ use crate::{
         expect::expect_hits,
         hygiene::{
             body_gap::type_blank_hits, comment_blank::doc_blank_hits,
-            comment_split::split_mod_doc_hits, dot_ok::dot_ok_hits, eprintln::eprintln_hits,
-            field_blank::field_blank_hits, let_underscore::let_underscore_hits,
-            parent_path::parent_hits, path_include::path_include_hits, scoped_pub::scoped_pub_hits,
+            comment_split::split_mod_doc_hits, diagnostic_stream::diagnostic_stream_hits,
+            dot_ok::dot_ok_hits, eprintln::eprintln_hits, field_blank::field_blank_hits,
+            let_underscore::let_underscore_hits, parent_path::parent_hits,
+            path_include::path_include_hits, scoped_pub::scoped_pub_hits,
         },
         layout::{deep_nesting, long_files},
         leaks::leak_hits,
@@ -181,9 +182,13 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "eprintln without ERROR: or WARN: in the first literal; use println for non-errors or add \
-         ERROR: or WARN: instead.",
+        "eprintln without ERROR: or WARN: marker; use println! or ERROR: on stderr.",
         &eprintln_hits(files),
+    );
+    fail |= show(
+        output,
+        "Error words on println! or on eprintln! WARN: lines; use plain stdout or ERROR: on stderr.",
+        &diagnostic_stream_hits(files),
     );
     fail |= show(
         output,

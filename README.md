@@ -30,13 +30,14 @@ Scans every `*.rs` and declarative `*.ui`, `*.blp`, `*.xml`, and `*.css` file un
 | `clone_check` | Copy-paste clones across sources; ignore duplicates that are only import blocks. |
 | `default_features_hits` | Crate dependencies without `default-features = false`; add the opt-out with only required features. |
 | `deep_nesting` | Module nesting over the depth limit; keep module nesting shallow (max 2). |
+| `diagnostic_stream_hits` | Error words on `println!` or on `eprintln!` `WARN: ` lines; use plain stdout or `ERROR: ` on stderr. |
 | `doc_args_returns` | Documented arguments/returns mismatch signature; sync # Arguments bullets and # Returns with the fn signature. |
 | `doc_blank_hits` | Doc comments without a preceding blank line; separate `///` blocks with an empty line. |
 | `dot_ok_hits` | Dot-ok error swallows; propagate errors with context instead. |
 | `duplicate_doc_sections` | Duplicate `# Arguments`, `# Errors`, or `# Panics` sections; keep one of each per fn doc block. |
 | `duplicate_stems` | Duplicate module stems across `src/`, `tests/`, `benches/`; keep every file name unique codebase-wide. |
 | `enum_variants` | Enum variants at call sites; import variants via nested `use` instead. |
-| `eprintln_hits` | `eprintln!` without `ERROR: ` or `WARN: ` in the first literal; use `println!` for non-errors or add `ERROR: `/`WARN: ` instead. |
+| `eprintln_hits` | `eprintln!` without `ERROR: ` or `WARN: ` marker; use `println!` or `ERROR: ` on stderr. |
 | `expect_hits` | Expect attributes; fix lints instead of suppressing them. |
 | `field_blank_hits` | Field lists stay contiguous; no blank lines. |
 | `first_occurrence_alias` | Import alias on first occurrence; keep the first import plain and alias subsequent colliding imports instead. |
