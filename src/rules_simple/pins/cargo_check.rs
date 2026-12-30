@@ -6,6 +6,7 @@
 //! never flag on broken downloads.
 
 use std::{
+    fs::create_dir_all,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -64,14 +65,19 @@ pub fn try_update(dir: &Path, name: &str, target: &Path) -> Trial {
 ///
 /// # Returns
 ///
-/// * `Trial` - Build verdict, with fetch failures as `Inconclusive`.
+/// * `Trial` - Build verdict, with fetch and environment failures as `Inconclusive`.
 #[must_use]
 pub fn check_tree(dir: &Path, target: &Path) -> Trial {
+    let tmp = target.join(".tmp");
+    if create_dir_all(&tmp).is_err() {
+        return Inconclusive;
+    }
     let output = Command::new("cargo")
         .arg("check")
         .arg("--all-targets")
         .current_dir(dir)
         .env("CARGO_TARGET_DIR", target)
+        .env("TMPDIR", tmp)
         .output();
     let Ok(done) = output else {
         return Inconclusive;
@@ -85,7 +91,7 @@ pub fn check_tree(dir: &Path, target: &Path) -> Trial {
     CompileFail
 }
 
-/// True for stderr markers of network or resolution failures.
+/// True for stderr markers of network, resolution, or environment failures.
 ///
 /// Compile errors stay false so necessary pins never flag.
 #[must_use]
@@ -100,6 +106,8 @@ pub fn is_fetch_failure(stderr: &str) -> bool {
         "could not resolve",
         "temporary failure",
         "failed to get",
+        "no space left on device",
+        "disk quota exceeded",
     ]
     .iter()
     .any(|mark| lowered.contains(mark))
@@ -118,6 +126,10 @@ mod tests {
         assert!(
             is_fetch_failure("error: no matching package found"),
             "resolution flags"
+        );
+        assert!(
+            is_fetch_failure("fatal error: error writing to /tmp/x.s: Disk quota exceeded"),
+            "disk exhaustion flags"
         );
         assert!(
             !is_fetch_failure("error: could not compile alsa due to 2 errors"),

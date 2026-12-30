@@ -69,7 +69,7 @@ pub fn verify_with_runner(
         Inconclusive => {
             cleanup(&root);
             return Err(BaselineBlocked(StepError {
-                detail: "baseline cargo check blocked (network, spawn, or resolution failure)"
+                detail: "baseline cargo check blocked (network, spawn, resolution, or environment)"
                     .to_owned(),
                 source: None,
             }));

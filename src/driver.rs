@@ -1,7 +1,6 @@
 //! Aggregated rule checks over loaded sources.
 //!
-//! Groups identifier, path, layout, and UI checks so the entry point only
-//! wires scan data, findings output, and exit codes.
+//! Groups identifier, path, layout, and UI checks; entry wires scan data, output, exit codes.
 
 use std::thread::scope;
 
@@ -187,7 +186,8 @@ pub fn check_path_rules(output: &mut String, files: &[SourceFile]) -> bool {
     );
     fail |= show(
         output,
-        "Error words on println! or on eprintln! WARN: lines; use plain stdout or ERROR: on stderr.",
+        "Error words on println! or on eprintln! WARN: lines; use plain stdout or ERROR: on \
+         stderr.",
         &diagnostic_stream_hits(files),
     );
     fail |= show(
